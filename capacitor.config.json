@@ -3,7 +3,7 @@
   "appName": "WebSchedule",
   "webDir": "mobile-www",
   "server": {
-    "url": "https://webscheduleai.vercel.app",
+    "url": "https://webscheduleai.app",
     "cleartext": false
   },
   "android": {
