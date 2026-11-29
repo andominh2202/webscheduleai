@@ -73,7 +73,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-dvh bg-background">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-primary focus:text-primary-foreground focus:text-sm focus:font-medium focus:shadow-lg"
@@ -88,7 +88,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       />
       <div
         className={cn(
-          'flex min-h-screen flex-col transition-[margin-left] duration-200 ease-out print:!ml-0',
+          'flex min-h-dvh flex-col transition-[margin-left] duration-200 ease-out print:!ml-0',
           sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-[256px]'
         )}
       >

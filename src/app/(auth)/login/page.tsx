@@ -6,7 +6,6 @@ import { signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  Calendar,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -160,7 +159,7 @@ export default function LoginPage() {
     <main
       id="main-content"
       tabIndex={-1}
-      className="min-h-screen flex flex-col justify-center bg-background relative overflow-hidden p-4 sm:p-6 focus:outline-none"
+      className="min-h-dvh flex flex-col justify-center bg-background relative overflow-hidden p-4 sm:p-6 focus:outline-none"
     >
       <div
         aria-hidden="true"
@@ -219,8 +218,8 @@ export default function LoginPage() {
           <div className="lg:col-span-6 w-full max-w-md mx-auto">
             <Card className="shadow-elevated border-border/90">
               <CardHeader className="text-center space-y-3 pb-4">
-                <div className="mx-auto w-12 h-12 bg-primary rounded-2xl flex items-center justify-center shadow-soft lg:hidden">
-                  <Calendar className="w-6 h-6 text-primary-foreground" />
+                <div className="flex justify-center lg:hidden">
+                  <BrandLogo size={48} className="w-12 h-12" />
                 </div>
                 <div className="space-y-1">
                   <CardTitle className="text-2xl font-bold">

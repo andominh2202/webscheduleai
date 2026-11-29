@@ -61,7 +61,7 @@ function normalizeClock(t: string): string {
 function WidgetSkeleton() {
   return (
     <div
-      className="min-h-screen flex items-center justify-center bg-slate-100 dark:bg-slate-950 p-4"
+      className="min-h-dvh flex items-center justify-center bg-slate-100 dark:bg-slate-950 p-4"
       aria-busy="true"
       aria-label="Đang tải Widget lịch học"
     >
@@ -165,7 +165,7 @@ function WidgetViewContent() {
 
   if (error || !data) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100 dark:bg-slate-950 p-4">
+      <div className="min-h-dvh flex items-center justify-center bg-slate-100 dark:bg-slate-950 p-4">
         <div className="w-full max-w-md rounded-3xl border bg-card p-6 shadow-xl text-center space-y-3">
           <p className="text-sm font-medium text-destructive">
             {error || 'Chưa đăng nhập'}
@@ -191,7 +191,7 @@ function WidgetViewContent() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 p-4 flex items-center justify-center">
+    <div className="min-h-dvh bg-slate-100 dark:bg-slate-950 p-4 flex items-center justify-center">
       <div className="w-full max-w-md space-y-4">
         {/* Main iOS-style Widget Card */}
         <div className="rounded-3xl bg-card border shadow-xl p-5 space-y-4">

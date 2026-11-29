@@ -104,7 +104,7 @@ export const Sidebar = memo(function Sidebar({
       <aside
         aria-label="Thanh điều hướng chính"
         className={cn(
-          'fixed top-0 left-0 z-50 lg:z-40 h-screen bg-card border-r border-border/85 flex flex-col shadow-elevated lg:shadow-none transition-[width,transform] duration-200 ease-out',
+          'fixed top-0 left-0 z-50 lg:z-40 h-dvh bg-card border-r border-border/85 flex flex-col shadow-elevated lg:shadow-none transition-[width,transform] duration-200 ease-out',
           'w-[272px] max-w-[85vw]',
           collapsed ? 'lg:w-[72px]' : 'lg:w-[256px]',
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'

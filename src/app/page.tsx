@@ -13,6 +13,7 @@ import {
   Sparkles,
   StickyNote,
 } from 'lucide-react';
+import { BrandLogo } from '@/components/ui/brand-logo';
 import { auth } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -42,16 +43,16 @@ const features = [
   },
   {
     icon: StickyNote,
-    title: 'Ghi chú buổi học thông minh',
+    title: 'Ghi chú buổi học & Tính GPA/CPA',
     description:
-      'Trình soạn thảo văn bản phong phú hỗ trợ checklist công việc, đính kèm tài liệu ngay trong từng buổi học.',
+      'Ghi chú bài giảng kèm checklist ôn tập theo từng buổi học, đồng thời theo dõi GPA/CPA học kỳ chuẩn thang 4 & thang 10.',
     color: 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10',
   },
   {
     icon: FileSpreadsheet,
-    title: 'Nhập & Đồng bộ nhanh chóng',
+    title: 'Nhập ảnh OCR & Đồng bộ nhanh',
     description:
-      'Nhập thời khóa biểu từ file CSV/Excel hoặc sao lưu JSON an toàn, xuất lịch iCal sang Google Calendar.',
+      'Dán ảnh chụp thời khóa biểu, lịch thi (Ctrl+V) để nhận diện tự động bằng OCR, nhập Excel/CSV hoặc xuất iCal & PNG.',
     color: 'text-violet-600 dark:text-violet-400 bg-violet-500/10',
   },
   {
@@ -70,14 +71,12 @@ export default async function HomePage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-background text-foreground">
+    <div className="min-h-dvh flex flex-col bg-background text-foreground">
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-md">
         <div className="max-w-6xl mx-auto h-16 px-4 sm:px-6 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shadow-soft">
-              <Calendar className="w-5 h-5" />
-            </div>
+            <BrandLogo size={36} className="w-9 h-9" />
             <span className="text-lg font-bold tracking-tight">WebSchedule</span>
           </Link>
 
@@ -175,9 +174,11 @@ export default async function HomePage() {
                   <div className="flex items-start gap-3 rounded-xl border border-border/80 bg-background/70 p-3">
                     <div className="w-1.5 h-11 rounded-full bg-blue-500 shrink-0 mt-0.5" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold truncate">Cấu trúc dữ liệu & Giải thuật</p>
-                        <span className="text-[11px] font-medium text-primary shrink-0">07:30 - 09:30</span>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-semibold leading-snug line-clamp-2 sm:truncate">
+                          Cấu trúc dữ liệu & Giải thuật
+                        </p>
+                        <span className="text-[11px] font-medium text-primary shrink-0 pt-0.5">07:30 - 09:30</span>
                       </div>
                       <p className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                         <BookOpen className="w-3.5 h-3.5" />
@@ -206,7 +207,7 @@ export default async function HomePage() {
                     <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
                       Deadline sắp tới
                     </p>
-                    <p className="text-xs text-muted-foreground truncate mt-0.5">
+                    <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2 sm:truncate mt-0.5">
                       Báo cáo bài tập lớn Nhập môn AI — Còn 2 ngày
                     </p>
                   </div>
@@ -305,14 +306,14 @@ export default async function HomePage() {
                 Đăng nhập bằng tài khoản có sẵn hoặc đăng ký mới hoàn toàn miễn phí chỉ trong vài giây.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-3">
-                <Button asChild>
+                <Button size="lg" asChild>
                   <Link href="/login?tab=register">
-                    Bắt đầu ngay
+                    Bắt đầu miễn phí
                     <ArrowRight className="w-4 h-4" />
                   </Link>
                 </Button>
-                <Button variant="outline" asChild>
-                  <Link href="/login">Trải nghiệm tài khoản mẫu</Link>
+                <Button size="lg" variant="outline" asChild>
+                  <Link href="/login">Đăng nhập tài khoản</Link>
                 </Button>
               </div>
             </div>
@@ -323,7 +324,7 @@ export default async function HomePage() {
       <footer className="border-t border-border/70 py-6 bg-card/50">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-2 font-medium text-foreground">
-            <Calendar className="w-4 h-4 text-primary" />
+            <BrandLogo size={20} className="w-5 h-5 rounded-md" />
             <span>WebSchedule</span>
           </div>
           <p>Quản lý lịch học, bài tập và kỳ thi thông minh dành cho sinh viên Việt Nam.</p>

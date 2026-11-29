@@ -502,29 +502,23 @@ export default function GpaPage() {
       </div>
 
       {/* Collapsible Grade Scale Reference */}
-      <Card>
-        <div
-          role="button"
-          tabIndex={0}
+      <Card className="overflow-hidden">
+        <button
+          type="button"
+          aria-expanded={showGradeScale}
           onClick={() => setShowGradeScale((prev) => !prev)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setShowGradeScale((prev) => !prev);
-            }
-          }}
-          className="flex cursor-pointer items-center justify-between px-5 py-3.5 transition-colors hover:bg-muted/40 sm:px-6"
+          className="flex w-full min-h-[44px] cursor-pointer items-center justify-between px-5 py-3.5 text-left transition-colors hover:bg-muted/40 sm:px-6"
         >
           <div className="flex items-center gap-2 text-sm font-medium">
-            <Info className="h-4 w-4 text-primary" />
+            <Info className="h-4 w-4 text-primary shrink-0" />
             <span>Bảng quy đổi thang điểm hệ 10 → hệ 4</span>
           </div>
           {showGradeScale ? (
-            <ChevronUp className="h-4 w-4 text-muted-foreground" />
+            <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-muted-foreground" />
+            <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
           )}
-        </div>
+        </button>
         {showGradeScale && (
           <CardContent className="border-t border-border/70 pt-4">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -640,7 +634,7 @@ export default function GpaPage() {
                           type="button"
                           onClick={() => handleChangeMode(semIndex, 'subject')}
                           className={cn(
-                            'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                            'min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 sm:px-2.5 sm:py-1 text-xs font-medium transition-colors',
                             sem.mode === 'subject'
                               ? 'bg-primary text-primary-foreground shadow-sm'
                               : 'text-muted-foreground hover:text-foreground'
@@ -652,7 +646,7 @@ export default function GpaPage() {
                           type="button"
                           onClick={() => handleChangeMode(semIndex, 'summary')}
                           className={cn(
-                            'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                            'min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 sm:px-2.5 sm:py-1 text-xs font-medium transition-colors',
                             sem.mode === 'summary'
                               ? 'bg-primary text-primary-foreground shadow-sm'
                               : 'text-muted-foreground hover:text-foreground'
@@ -854,7 +848,7 @@ export default function GpaPage() {
                                                   subIndex
                                                 )
                                               }
-                                              className="h-8 px-2.5 text-xs"
+                                              className="h-9 sm:h-8 px-2.5 text-xs"
                                             >
                                               <RotateCcw className="h-3.5 w-3.5" />
                                               {sub.isImproving
@@ -866,7 +860,7 @@ export default function GpaPage() {
                                             type="button"
                                             size="icon"
                                             variant="ghost"
-                                            className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                            className="h-9 w-9 sm:h-8 sm:w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                                             onClick={() =>
                                               handleRemoveSubject(semIndex, subIndex)
                                             }

@@ -517,7 +517,7 @@ Script.complete();`
                             type="button"
                             variant="outline"
                             size="sm"
-                            className="h-8 text-xs"
+                            className="h-9 sm:h-8 text-xs"
                             disabled={activatingId === sem.id}
                             onClick={() => handleActivate(sem.id)}
                           >
@@ -530,7 +530,7 @@ Script.complete();`
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8"
+                          className="h-9 w-9 sm:h-8 sm:w-8"
                           onClick={() => {
                             setEditingSemester(sem);
                             setDialogOpen(true);
@@ -543,7 +543,7 @@ Script.complete();`
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                          className="h-9 w-9 sm:h-8 sm:w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
                           onClick={() => setDeletingSemester(sem)}
                           aria-label={`Xóa học kỳ ${sem.name}`}
                         >

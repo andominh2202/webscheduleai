@@ -348,7 +348,7 @@ function NotesPageContent() {
                 setCourseFilter('all');
                 setKindFilter('all');
               }}
-              className="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              className="h-9 px-3 text-xs text-muted-foreground hover:text-foreground sm:h-7 sm:px-2.5"
             >
               Xóa bộ lọc
             </Button>
