@@ -1,10 +1,12 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { GraduationCap, Loader2, Sparkles } from 'lucide-react';
 import { ExamFormData, examSchema } from '@/lib/validations';
+import { toVnDateString } from '@/lib/timezone';
 import { EXAM_TYPE_LABELS } from '@/lib/utils';
 import {
   Dialog,
@@ -48,20 +50,13 @@ export interface ExamItem {
   course?: ExamCourseOption;
 }
 
-function formatLocalYmd(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function toDateInputValue(dateStr?: string | null, offsetDays = 7): string {
   if (!dateStr) {
-    return formatLocalYmd(new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000));
+    return toVnDateString(new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000));
   }
   const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return formatLocalYmd(new Date());
-  return formatLocalYmd(d);
+  if (Number.isNaN(d.getTime())) return toVnDateString(new Date());
+  return toVnDateString(d);
 }
 
 const EXAM_TITLE_PRESETS: Array<{ label: string; type: ExamFormData['type'] }> = [
@@ -110,11 +105,31 @@ export function ExamFormDialog({
     handleSubmit,
     reset,
     setValue,
+    watch,
     formState: { errors },
   } = form;
 
+  const watchedCourseId = watch('courseId');
+  const wasOpenRef = React.useRef(false);
+  const activeExamIdRef = React.useRef<string | null>(null);
+
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    const nextId = exam?.id || null;
+    if (wasOpenRef.current && activeExamIdRef.current === nextId) {
+      if (!watchedCourseId && courses[0]?.id) {
+        setValue('courseId', courses[0].id);
+      }
+      return;
+    }
+
+    wasOpenRef.current = true;
+    activeExamIdRef.current = nextId;
+
     if (exam) {
       reset({
         title: exam.title,
@@ -142,7 +157,7 @@ export function ExamFormDialog({
         courseId: courses[0]?.id || '',
       });
     }
-  }, [open, exam, courses, reset]);
+  }, [open, exam, courses, watchedCourseId, setValue, reset]);
 
   const onSubmit = async (values: ExamFormData) => {
     setSubmitting(true);
@@ -242,25 +257,36 @@ export function ExamFormDialog({
               <Label htmlFor="exam-course">
                 Môn học <span className="text-destructive">*</span>
               </Label>
-              <Controller
-                control={control}
-                name="courseId"
-                render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger
-                      id="exam-course"
-                      aria-invalid={Boolean(errors.courseId)}
-                      aria-describedby={errors.courseId ? 'exam-course-error' : undefined}
-                    >
-                      <SelectValue placeholder="Chọn môn học" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {courses.length === 0 ? (
-                        <div className="px-3 py-2 text-xs text-muted-foreground">
-                          Chưa có môn học nào.
-                        </div>
-                      ) : (
-                        courses.map((c) => (
+              {courses.length === 0 ? (
+                <div className="rounded-md border border-dashed border-amber-400/70 bg-amber-50/50 dark:bg-amber-950/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <span>Chưa có môn học nào.</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs shrink-0"
+                    asChild
+                  >
+                    <Link href="/courses?action=add" onClick={() => onOpenChange(false)}>
+                      Tạo môn học
+                    </Link>
+                  </Button>
+                </div>
+              ) : (
+                <Controller
+                  control={control}
+                  name="courseId"
+                  render={({ field }) => (
+                    <Select value={field.value} onValueChange={field.onChange}>
+                      <SelectTrigger
+                        id="exam-course"
+                        aria-invalid={Boolean(errors.courseId)}
+                        aria-describedby={errors.courseId ? 'exam-course-error' : undefined}
+                      >
+                        <SelectValue placeholder="Chọn môn học" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {courses.map((c) => (
                           <SelectItem key={c.id} value={c.id}>
                             <div className="flex items-center gap-2">
                               <span
@@ -270,12 +296,12 @@ export function ExamFormDialog({
                               <span className="truncate">{c.name}</span>
                             </div>
                           </SelectItem>
-                        ))
-                      )}
-                    </SelectContent>
-                  </Select>
-                )}
-              />
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
+              )}
               {errors.courseId && (
                 <p id="exam-course-error" role="alert" className="text-xs text-destructive">
                   {errors.courseId.message}

@@ -58,11 +58,11 @@
     /* Z-Index Scale */
     --z-base: 0;
     --z-sticky: 20;
-    --z-dropdown: 40;
-    --z-popover: 45;
     --z-modal: 50;
-    --z-tooltip: 60;
-    --z-toast: 70;
+    --z-popover: 60;
+    --z-dropdown: 65;
+    --z-tooltip: 70;
+    --z-toast: 80;
 
     /* Transitions */
     --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);

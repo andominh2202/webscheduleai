@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useForm, useFieldArray, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -44,6 +45,7 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { toast } from '@/components/ui/toast';
+import { toVnDateString } from '@/lib/timezone';
 
 export interface SemesterOption {
   id: string;
@@ -157,17 +159,14 @@ const courseFormSchema = z.object({
 type CourseFormValues = z.infer<typeof courseFormSchema>;
 
 function formatLocalYmd(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return toVnDateString(d);
 }
 
 function toDateInputValue(dateStr?: string | null): string {
-  if (!dateStr) return formatLocalYmd(new Date());
+  if (!dateStr) return toVnDateString(new Date());
   const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return formatLocalYmd(new Date());
-  return formatLocalYmd(d);
+  if (Number.isNaN(d.getTime())) return toVnDateString(new Date());
+  return toVnDateString(d);
 }
 
 function toMinutes(t: string): number {
@@ -209,6 +208,8 @@ export function CourseFormDialog({
   const [conflictWarnings, setConflictWarnings] = React.useState<string[]>([]);
   const initialScheduleIdsRef = React.useRef<string[]>([]);
   const savedCourseIdRef = React.useRef<string | null>(null);
+  const wasOpenRef = React.useRef(false);
+  const activeCourseIdRef = React.useRef<string | null>(null);
   const [gradingItems, setGradingItems] = React.useState<GradingComponent[]>(DEFAULT_GRADING);
 
   const activeSemester = React.useMemo(
@@ -266,7 +267,21 @@ export function CourseFormDialog({
   );
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    const nextCourseId = course?.id || null;
+    if (wasOpenRef.current && activeCourseIdRef.current === nextCourseId) {
+      if (!watchedSemesterId && activeSemester?.id) {
+        setValue('semesterId', activeSemester.id);
+      }
+      return;
+    }
+
+    wasOpenRef.current = true;
+    activeCourseIdRef.current = nextCourseId;
     setConflictWarnings([]);
     savedCourseIdRef.current = course?.id || null;
 
@@ -313,7 +328,10 @@ export function CourseFormDialog({
       if (!course.schedules) {
         setLoadingSchedules(true);
         fetch(`/api/courses/${course.id}`)
-          .then((res) => (res.ok ? res.json() : null))
+          .then(async (res) => {
+            if (!res.ok) throw new Error('Không thể tải danh sách lịch học của môn này.');
+            return (await res.json()) as CourseItem | null;
+          })
           .then((detail: CourseItem | null) => {
             if (detail?.schedules) {
               initialScheduleIdsRef.current = detail.schedules
@@ -338,7 +356,11 @@ export function CourseFormDialog({
               );
             }
           })
-          .catch(() => {})
+          .catch((err) => {
+            toast.error(
+              err instanceof Error ? err.message : 'Không thể tải lịch học của môn này.'
+            );
+          })
           .finally(() => setLoadingSchedules(false));
       }
     } else {
@@ -359,7 +381,7 @@ export function CourseFormDialog({
       });
       setGradingItems(DEFAULT_GRADING);
     }
-  }, [open, course, activeSemester, reset, replace]);
+  }, [open, course, activeSemester, watchedSemesterId, setValue, reset, replace]);
 
   const liveConflicts = React.useMemo(() => {
     const warnings: string[] = [];
@@ -468,11 +490,19 @@ export function CourseFormDialog({
           values.schedules.map((s) => s.id).filter((id): id is string => Boolean(id))
         );
         const removedIds = initialScheduleIdsRef.current.filter((id) => !currentIds.has(id));
-        await Promise.all(
-          removedIds.map((schedId) => fetch(`/api/schedules/${schedId}`, { method: 'DELETE' }))
+        const deleteResults = await Promise.all(
+          removedIds.map(async (schedId) => {
+            const delRes = await fetch(`/api/schedules/${schedId}`, { method: 'DELETE' });
+            return { schedId, ok: delRes.ok };
+          })
         );
-        initialScheduleIdsRef.current = initialScheduleIdsRef.current.filter((id) =>
-          currentIds.has(id)
+        const failedDeletes = deleteResults.filter((r) => !r.ok);
+        if (failedDeletes.length > 0) {
+          serverConflicts.push(`Không thể xóa ${failedDeletes.length} lịch học cũ. Vui lòng thử lại.`);
+        }
+        const deletedIdSet = new Set(deleteResults.filter((r) => r.ok).map((r) => r.schedId));
+        initialScheduleIdsRef.current = initialScheduleIdsRef.current.filter(
+          (id) => !deletedIdSet.has(id)
         );
       }
 
@@ -603,34 +633,45 @@ export function CourseFormDialog({
               <Label htmlFor="course-semester">
                 Học kỳ <span className="text-destructive">*</span>
               </Label>
-              <Controller
-                control={control}
-                name="semesterId"
-                render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger
-                      id="course-semester"
-                      aria-invalid={Boolean(errors.semesterId)}
-                      aria-describedby={errors.semesterId ? 'course-semester-error' : undefined}
-                    >
-                      <SelectValue placeholder="Chọn học kỳ" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {semesters.length === 0 ? (
-                        <div className="px-3 py-2 text-xs text-muted-foreground">
-                          Chưa có học kỳ nào. Hãy tạo trong Cài đặt.
-                        </div>
-                      ) : (
-                        semesters.map((sem) => (
+              {semesters.length === 0 ? (
+                <div className="rounded-md border border-dashed border-amber-400/70 bg-amber-50/50 dark:bg-amber-950/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <span>Chưa có học kỳ nào.</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs shrink-0"
+                    asChild
+                  >
+                    <Link href="/settings" onClick={() => onOpenChange(false)}>
+                      Tạo học kỳ
+                    </Link>
+                  </Button>
+                </div>
+              ) : (
+                <Controller
+                  control={control}
+                  name="semesterId"
+                  render={({ field }) => (
+                    <Select value={field.value} onValueChange={field.onChange}>
+                      <SelectTrigger
+                        id="course-semester"
+                        aria-invalid={Boolean(errors.semesterId)}
+                        aria-describedby={errors.semesterId ? 'course-semester-error' : undefined}
+                      >
+                        <SelectValue placeholder="Chọn học kỳ" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {semesters.map((sem) => (
                           <SelectItem key={sem.id} value={sem.id}>
                             {sem.name} {sem.isActive ? '(Đang chọn)' : ''}
                           </SelectItem>
-                        ))
-                      )}
-                    </SelectContent>
-                  </Select>
-                )}
-              />
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
+              )}
               {errors.semesterId && (
                 <p id="course-semester-error" role="alert" className="text-xs text-destructive">
                   {errors.semesterId.message}
@@ -764,20 +805,27 @@ export function CourseFormDialog({
                 <Controller
                   control={control}
                   name="examFormat"
-                  render={({ field }) => (
-                    <Select value={field.value || ''} onValueChange={field.onChange}>
-                      <SelectTrigger id="course-exam-format" className="h-9 text-xs">
-                        <SelectValue placeholder="Chọn hình thức thi" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {EXAM_FORMAT_OPTIONS.map((fmt) => (
-                          <SelectItem key={fmt} value={fmt}>
-                            {fmt}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
+                  render={({ field }) => {
+                    const currentVal = field.value || '';
+                    const formatList =
+                      currentVal && !(EXAM_FORMAT_OPTIONS as readonly string[]).includes(currentVal)
+                        ? [currentVal, ...EXAM_FORMAT_OPTIONS]
+                        : [...EXAM_FORMAT_OPTIONS];
+                    return (
+                      <Select value={currentVal} onValueChange={field.onChange}>
+                        <SelectTrigger id="course-exam-format" className="h-9 text-xs">
+                          <SelectValue placeholder="Chọn hình thức thi" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {formatList.map((fmt) => (
+                            <SelectItem key={fmt} value={fmt}>
+                              {fmt}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    );
+                  }}
                 />
               </div>
 

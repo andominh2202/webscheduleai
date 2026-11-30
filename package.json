@@ -10,6 +10,7 @@
     "start:server": "NODE_OPTIONS=\"--max-old-space-size=1024\" next start -H 0.0.0.0 -p 3000",
     "lint": "next lint",
     "test:import": "tsx scripts/verify-import-logic.ts",
+    "test:exam-ocr": "tsx scripts/verify-exam-ocr.ts",
     "test:gpa": "tsx scripts/verify-gpa-logic.ts",
     "test:validation": "tsx scripts/verify-validation-logic.ts",
     "typecheck": "tsc --noEmit",

@@ -27,36 +27,42 @@ import {
 } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
+import { USERNAME_INVALID_MSG, USERNAME_REGEX } from '@/lib/validations';
 
 export default function LoginPage() {
   const router = useRouter();
   const [tab, setTab] = useState<'login' | 'register'>('login');
 
   // Login state
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // Register state
   const [regName, setRegName] = useState('');
+  const [regUsername, setRegUsername] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirm, setRegConfirm] = useState('');
+  const [regError, setRegError] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [regLoading, setRegLoading] = useState(false);
 
-  // Sync ?tab=register and restore remembered email
+  // Sync ?tab=register and restore remembered identifier
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('tab') === 'register') {
         setTab('register');
       }
-      const savedEmail = localStorage.getItem('__ws_remember_email');
-      if (savedEmail) {
-        setEmail(savedEmail);
+      const savedIdentifier =
+        localStorage.getItem('__ws_remember_identifier') ||
+        localStorage.getItem('__ws_remember_email');
+      if (savedIdentifier) {
+        setIdentifier(savedIdentifier);
         setRememberMe(true);
       }
     } catch {
@@ -66,26 +72,34 @@ export default function LoginPage() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) {
-      toast.error('Vui lòng nhập đầy đủ email và mật khẩu');
+    setLoginError('');
+    const trimmedId = identifier.trim();
+    if (!trimmedId || !password) {
+      const msg = 'Vui lòng nhập đầy đủ Email hoặc Tên đăng nhập và Mật khẩu.';
+      setLoginError(msg);
+      toast.error(msg);
       return;
     }
 
     setLoading(true);
     try {
       const result = await signIn('credentials', {
-        email: email.trim(),
+        identifier: trimmedId,
         password,
         redirect: false,
       });
 
-      if (result?.error) {
-        toast.error('Email chưa được đăng ký hoặc mật khẩu không đúng.');
+      if (!result || result.error || result.ok === false) {
+        const msg = 'Email / Tên đăng nhập chưa tồn tại hoặc mật khẩu không đúng.';
+        setLoginError(msg);
+        toast.error(msg);
       } else {
         try {
           if (rememberMe) {
-            localStorage.setItem('__ws_remember_email', email.trim());
+            localStorage.setItem('__ws_remember_identifier', trimmedId);
+            localStorage.removeItem('__ws_remember_email');
           } else {
+            localStorage.removeItem('__ws_remember_identifier');
             localStorage.removeItem('__ws_remember_email');
           }
         } catch {
@@ -96,7 +110,9 @@ export default function LoginPage() {
         router.refresh();
       }
     } catch {
-      toast.error('Đã xảy ra lỗi. Vui lòng thử lại.');
+      const msg = 'Đã xảy ra lỗi kết nối khi đăng nhập. Vui lòng thử lại.';
+      setLoginError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -104,16 +120,29 @@ export default function LoginPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    setRegError('');
     if (regName.trim().length < 2) {
-      toast.error('Vui lòng nhập họ và tên (tối thiểu 2 ký tự)');
+      const msg = 'Vui lòng nhập họ và tên (tối thiểu 2 ký tự).';
+      setRegError(msg);
+      toast.error(msg);
+      return;
+    }
+    const cleanUsername = regUsername.trim().toLowerCase();
+    if (cleanUsername && (cleanUsername.includes('@') || !USERNAME_REGEX.test(cleanUsername))) {
+      setRegError(USERNAME_INVALID_MSG);
+      toast.error(USERNAME_INVALID_MSG);
       return;
     }
     if (regPassword.length < 6) {
-      toast.error('Mật khẩu phải có ít nhất 6 ký tự');
+      const msg = 'Mật khẩu phải có ít nhất 6 ký tự.';
+      setRegError(msg);
+      toast.error(msg);
       return;
     }
     if (regPassword !== regConfirm) {
-      toast.error('Mật khẩu xác nhận không khớp');
+      const msg = 'Mật khẩu xác nhận không khớp.';
+      setRegError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -125,31 +154,36 @@ export default function LoginPage() {
         body: JSON.stringify({
           name: regName.trim(),
           email: regEmail.trim(),
+          ...(cleanUsername ? { username: cleanUsername } : {}),
           password: regPassword,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        toast.error(data?.error || 'Tạo tài khoản thất bại');
+        const msg = data?.error || 'Tạo tài khoản thất bại.';
+        setRegError(msg);
+        toast.error(msg);
         return;
       }
 
       toast.success('Tạo tài khoản thành công! Đang đăng nhập...');
       const signInRes = await signIn('credentials', {
-        email: regEmail.trim(),
+        identifier: cleanUsername || regEmail.trim(),
         password: regPassword,
         redirect: false,
       });
 
-      if (signInRes?.error) {
+      if (!signInRes || signInRes.error || signInRes.ok === false) {
         setTab('login');
-        setEmail(regEmail.trim());
+        setIdentifier(cleanUsername || regEmail.trim());
       } else {
         router.push('/dashboard');
         router.refresh();
       }
     } catch {
-      toast.error('Lỗi kết nối khi tạo tài khoản');
+      const msg = 'Lỗi kết nối khi tạo tài khoản.';
+      setRegError(msg);
+      toast.error(msg);
     } finally {
       setRegLoading(false);
     }
@@ -248,15 +282,26 @@ export default function LoginPage() {
 
                   <TabsContent value="login">
                     <form onSubmit={handleLogin} className="space-y-4">
+                      {loginError && (
+                        <div
+                          role="alert"
+                          className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                        >
+                          {loginError}
+                        </div>
+                      )}
                       <div className="space-y-1.5">
-                        <Label htmlFor="email">Email</Label>
+                        <Label htmlFor="identifier">Email hoặc Tên đăng nhập</Label>
                         <Input
-                          id="email"
-                          type="email"
-                          autoComplete="email"
-                          placeholder="email@example.com"
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
+                          id="identifier"
+                          type="text"
+                          autoComplete="username"
+                          placeholder="email@example.com hoặc ten_dang_nhap"
+                          value={identifier}
+                          onChange={(e) => {
+                            setIdentifier(e.target.value);
+                            if (loginError) setLoginError('');
+                          }}
                           required
                         />
                       </div>
@@ -270,7 +315,10 @@ export default function LoginPage() {
                             placeholder="Nhập mật khẩu"
                             className="pr-10"
                             value={password}
-                            onChange={(e) => setPassword(e.target.value)}
+                            onChange={(e) => {
+                              setPassword(e.target.value);
+                              if (loginError) setLoginError('');
+                            }}
                             required
                           />
                           <button
@@ -315,6 +363,14 @@ export default function LoginPage() {
 
                   <TabsContent value="register">
                     <form onSubmit={handleRegister} className="space-y-3.5">
+                      {regError && (
+                        <div
+                          role="alert"
+                          className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                        >
+                          {regError}
+                        </div>
+                      )}
                       <div className="space-y-1.5">
                         <Label htmlFor="reg-name">Họ và tên</Label>
                         <Input
@@ -322,8 +378,30 @@ export default function LoginPage() {
                           autoComplete="name"
                           placeholder="VD: Đỗ Minh An"
                           value={regName}
-                          onChange={(e) => setRegName(e.target.value)}
+                          onChange={(e) => {
+                            setRegName(e.target.value);
+                            if (regError) setRegError('');
+                          }}
                           required
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="reg-username">
+                          Tên đăng nhập{' '}
+                          <span className="text-xs font-normal text-muted-foreground">
+                            (tùy chọn, dùng để đăng nhập nhanh)
+                          </span>
+                        </Label>
+                        <Input
+                          id="reg-username"
+                          type="text"
+                          autoComplete="username"
+                          placeholder="VD: minh.an_06 (3–30 ký tự, không chứa @)"
+                          value={regUsername}
+                          onChange={(e) => {
+                            setRegUsername(e.target.value);
+                            if (regError) setRegError('');
+                          }}
                         />
                       </div>
                       <div className="space-y-1.5">
@@ -334,7 +412,10 @@ export default function LoginPage() {
                           autoComplete="email"
                           placeholder="VD: sinhvien@truong.edu.vn"
                           value={regEmail}
-                          onChange={(e) => setRegEmail(e.target.value)}
+                          onChange={(e) => {
+                            setRegEmail(e.target.value);
+                            if (regError) setRegError('');
+                          }}
                           required
                         />
                       </div>

@@ -1,8 +1,11 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import {
+  AlertCircle,
   AlertTriangle,
+  CheckCircle2,
   ClipboardPaste,
   Image as ImageIcon,
   Loader2,
@@ -37,6 +40,11 @@ import {
   normalizeTime24,
   parseDateToIso,
 } from '@/lib/date-time-validation';
+import {
+  detectSuspiciousCourseName,
+  matchExamCourse,
+  type ExamCourseMatchResult,
+} from '@/lib/exam-ocr';
 import type { ExamCourseOption } from '@/components/exams/exam-form-dialog';
 
 type ExamType = 'quiz' | 'midterm' | 'final' | 'other';
@@ -45,6 +53,9 @@ interface OcrExamRow {
   courseName: string;
   courseCode: string;
   courseId: string;
+  matchStatus: ExamCourseMatchResult['matchStatus'];
+  matchReason?: string;
+  reviewReason?: string;
   title: string;
   type: ExamType;
   dateText: string; // dd/MM/yyyy shown to user
@@ -62,49 +73,15 @@ export interface ExamOcrDialogProps {
   onSaved?: () => void;
 }
 
-function normalizeMatchText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-}
-
-function matchCourseId(
-  courseCode: string,
-  courseName: string,
-  courses: ExamCourseOption[]
-): string {
-  if (courses.length === 0) return '';
-  const normCode = normalizeMatchText(courseCode);
-  if (normCode) {
-    const byCode = courses.find(
-      (c) =>
-        c.courseCode &&
-        (normalizeMatchText(c.courseCode) === normCode ||
-          normalizeMatchText(c.courseCode).includes(normCode) ||
-          normCode.includes(normalizeMatchText(c.courseCode)))
-    );
-    if (byCode) return byCode.id;
-  }
-
-  const normName = normalizeMatchText(courseName);
-  if (normName) {
-    const byExact = courses.find((c) => normalizeMatchText(c.name) === normName);
-    if (byExact) return byExact.id;
-    const byPartial = courses.find((c) => {
-      const target = normalizeMatchText(c.name);
-      return target.includes(normName) || normName.includes(target);
-    });
-    if (byPartial) return byPartial.id;
-  }
-
-  return courses.length === 1 ? courses[0].id : '';
-}
-
 function getExamRowIssues(row: OcrExamRow): string[] {
   const issues: string[] = [];
-  if (!row.courseId) issues.push('Chưa chọn môn học');
+  if (!row.courseId) {
+    issues.push(row.matchReason || 'Chưa chọn môn học (cần xác nhận)');
+  }
+  const suspicious = row.courseName ? detectSuspiciousCourseName(row.courseName, row.courseCode, row.room) : null;
+  if (suspicious && !row.courseId) {
+    issues.push(suspicious);
+  }
   if (!row.title.trim()) issues.push('Thiếu tên kỳ thi');
   if (!parseDateToIso(row.dateText)) issues.push('Ngày thi phải đúng dd/MM/yyyy');
   const start = row.startTime.trim();
@@ -127,6 +104,7 @@ export function ExamOcrDialog({
   const [saving, setSaving] = React.useState(false);
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const [fileName, setFileName] = React.useState('');
+  const [ocrError, setOcrError] = React.useState('');
   const [isDragging, setIsDragging] = React.useState(false);
   const [rows, setRows] = React.useState<OcrExamRow[]>([]);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -143,18 +121,23 @@ export function ExamOcrDialog({
       return null;
     });
     setFileName('');
+    setOcrError('');
     setRows([]);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
 
   const handleRecognize = React.useCallback(
     async (file: File) => {
-      if (!file.type.startsWith('image/')) {
-        toast.error('Vui lòng chọn hoặc dán tệp ảnh PNG/JPEG/WebP.');
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+        const msg = 'Định dạng không hỗ trợ. Vui lòng chọn hoặc dán ảnh PNG, JPEG hoặc WebP.';
+        setOcrError(msg);
+        toast.error(msg);
         return;
       }
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error('Ảnh vượt quá giới hạn 5 MB.');
+      if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+        const msg = 'Ảnh rỗng hoặc vượt quá giới hạn 5 MB.';
+        setOcrError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -164,6 +147,7 @@ export function ExamOcrDialog({
         return nextUrl;
       });
       setFileName(file.name || 'lich-thi-clipboard.png');
+      setOcrError('');
       setRecognizing(true);
       setRows([]);
 
@@ -172,10 +156,12 @@ export function ExamOcrDialog({
         formData.append('file', file);
         formData.append('mode', 'exam');
         const res = await fetch('/api/import/image', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Không thể nhận diện lịch thi từ ảnh');
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(data?.error || `Không thể nhận diện lịch thi từ ảnh (HTTP ${res.status})`);
+        }
 
-        const parsedRows: OcrExamRow[] = (Array.isArray(data.rows) ? data.rows : []).map(
+        const parsedRows: OcrExamRow[] = (Array.isArray(data?.rows) ? data.rows : []).map(
           (item: Record<string, unknown>) => {
             const courseName = String(item.courseName || '');
             const courseCode = String(item.courseCode || '');
@@ -189,10 +175,15 @@ export function ExamOcrDialog({
                 ? rawType
                 : 'final';
 
+            const matched = matchExamCourse({ courseCode, courseName }, courses);
+
             return {
               courseName,
               courseCode,
-              courseId: matchCourseId(courseCode, courseName, courses),
+              courseId: matched.courseId,
+              matchStatus: matched.matchStatus,
+              matchReason: matched.reason,
+              reviewReason: typeof item.reviewReason === 'string' ? item.reviewReason : undefined,
               title: String(item.title || (courseName ? `Thi ${courseName}` : '')),
               type,
               dateText: isoDate ? formatIsoToVnDate(isoDate) : '',
@@ -205,11 +196,18 @@ export function ExamOcrDialog({
           }
         );
 
+        if (parsedRows.length === 0) {
+          const msg = 'Không tìm thấy dòng lịch thi nào trong ảnh. Hãy thử ảnh rõ nét hơn hoặc cắt sát vùng bảng.';
+          setOcrError(msg);
+          toast.warning(msg);
+          return;
+        }
+
         setRows(parsedRows);
         const needReview = parsedRows.filter((r) => getExamRowIssues(r).length > 0).length;
         if (needReview > 0) {
           toast.warning(
-            `Đã nhận diện ${parsedRows.length} lịch thi (${needReview} dòng cần chọn môn học hoặc kiểm tra ngày/giờ).`
+            `Đã nhận diện ${parsedRows.length} lịch thi (${needReview} dòng cần kiểm tra hoặc chọn lại môn học trước khi lưu).`
           );
         } else {
           toast.success(
@@ -217,7 +215,9 @@ export function ExamOcrDialog({
           );
         }
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Nhận diện lịch thi thất bại');
+        const msg = err instanceof Error ? err.message : 'Nhận diện lịch thi thất bại';
+        setOcrError(msg);
+        toast.error(msg);
       } finally {
         setRecognizing(false);
       }
@@ -286,50 +286,35 @@ export function ExamOcrDialog({
     }
 
     setSaving(true);
-    let createdCount = 0;
-    const failedMessages: string[] = [];
-
     try {
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const isoDate = parseDateToIso(row.dateText)!;
-        const payload = {
-          courseId: row.courseId,
-          title: row.title.trim(),
-          type: row.type,
-          date: isoDate,
-          startTime: row.startTime.trim() || undefined,
-          endTime: row.endTime.trim() || undefined,
-          room: row.room.trim() || undefined,
-          location: row.location.trim() || undefined,
-          notes: row.notes.trim() || undefined,
-        };
+      const examsPayload = rows.map((row) => ({
+        courseId: row.courseId,
+        title: row.title.trim(),
+        type: row.type,
+        date: parseDateToIso(row.dateText)!,
+        startTime: row.startTime.trim() || undefined,
+        endTime: row.endTime.trim() || undefined,
+        room: row.room.trim() || undefined,
+        location: row.location.trim() || undefined,
+        notes: row.notes.trim() || undefined,
+      }));
 
-        const res = await fetch('/api/exams', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (res.ok) {
-          createdCount += 1;
-        } else {
-          const data = await res.json().catch(() => ({}));
-          failedMessages.push(`Dòng ${i + 1}: ${data?.error || 'Lỗi lưu lịch thi'}`);
-        }
+      const res = await fetch('/api/exams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ exams: examsPayload }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || 'Không thể lưu danh sách lịch thi');
       }
 
-      if (createdCount > 0) {
-        toast.success(`Đã lưu ${createdCount}/${rows.length} lịch thi từ ảnh.`);
-        onSaved?.();
-      }
-      if (failedMessages.length > 0) {
-        toast.error(failedMessages.slice(0, 3).join('; '));
-      } else {
-        clearImage();
-        onOpenChange(false);
-      }
-    } catch {
-      toast.error('Lỗi kết nối khi lưu lịch thi.');
+      toast.success(`Đã lưu nguyên tử ${data?.count ?? rows.length} lịch thi từ ảnh.`);
+      onSaved?.();
+      clearImage();
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Lỗi kết nối khi lưu lịch thi.');
     } finally {
       setSaving(false);
     }
@@ -350,11 +335,24 @@ export function ExamOcrDialog({
 
         <div className="space-y-4">
           {courses.length === 0 && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50/80 dark:border-amber-800 dark:bg-amber-950/30 p-3 text-xs text-amber-900 dark:text-amber-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>
-                Bạn chưa có môn học nào. Bạn vẫn có thể thử nhận diện ảnh, nhưng cần tạo ít nhất 1 môn học để gắn lịch thi khi lưu.
-              </span>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50/80 dark:border-amber-800 dark:bg-amber-950/30 p-3 text-xs text-amber-900 dark:text-amber-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  Bạn chưa có môn học nào. Hãy tạo môn học trước để gắn lịch thi khi lưu.
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs shrink-0"
+                asChild
+              >
+                <Link href="/courses?action=add" onClick={() => onOpenChange(false)}>
+                  Tạo môn học
+                </Link>
+              </Button>
             </div>
           )}
 
@@ -466,6 +464,19 @@ export function ExamOcrDialog({
             </div>
           )}
 
+          {ocrError && !recognizing && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">Nhận diện ảnh thất bại</p>
+                <p>{ocrError}</p>
+              </div>
+            </div>
+          )}
+
           {/* Extracted Exam Rows */}
           {rows.length > 0 && (
             <div className="space-y-3">
@@ -496,12 +507,20 @@ export function ExamOcrDialog({
                               {[row.courseCode, row.courseName].filter(Boolean).join(' – ')}
                             </Badge>
                           )}
-                          {hasIssues && (
+                          {hasIssues ? (
                             <Badge
                               variant="outline"
                               className="border-amber-400 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px]"
                             >
-                              Cần kiểm tra
+                              Cần xác nhận
+                            </Badge>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="border-emerald-400 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] gap-1"
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              Đã khớp môn
                             </Badge>
                           )}
                         </div>
@@ -529,11 +548,63 @@ export function ExamOcrDialog({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div className="space-y-1">
                           <label className="text-[11px] font-medium text-muted-foreground">
-                            Môn học *
+                            Tên môn đọc từ ảnh (có thể sửa trực tiếp)
+                          </label>
+                          <Input
+                            className="h-8 text-xs"
+                            value={row.courseName}
+                            onChange={(e) => {
+                              const nextName = e.target.value;
+                              setRows((prev) =>
+                                prev.map((item, i) => {
+                                  if (i !== idx) return item;
+                                  const matched = matchExamCourse(
+                                    { courseCode: item.courseCode, courseName: nextName },
+                                    courses
+                                  );
+                                  return {
+                                    ...item,
+                                    courseName: nextName,
+                                    courseId: item.courseId || matched.courseId,
+                                    matchStatus: item.courseId ? item.matchStatus : matched.matchStatus,
+                                    matchReason: item.courseId ? item.matchReason : matched.reason,
+                                  };
+                                })
+                              );
+                            }}
+                            placeholder="VD: Lập trình Web"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-muted-foreground">
+                            Mã học phần (OCR)
+                          </label>
+                          <Input
+                            className="h-8 text-xs font-mono"
+                            value={row.courseCode}
+                            onChange={(e) => updateRow(idx, 'courseCode', e.target.value)}
+                            placeholder="VD: IT3080"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-muted-foreground">
+                            Gắn với môn học trong hệ thống *
                           </label>
                           <Select
                             value={row.courseId}
-                            onValueChange={(val) => updateRow(idx, 'courseId', val)}
+                            onValueChange={(val) => {
+                              setRows((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx
+                                    ? { ...item, courseId: val, matchStatus: 'exact', matchReason: undefined }
+                                    : item
+                                )
+                              );
+                            }}
                           >
                             <SelectTrigger
                               className={cn(

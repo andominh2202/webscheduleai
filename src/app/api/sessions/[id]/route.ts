@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { checkSessionConflicts, requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { parseVnDate } from '@/lib/timezone';
+import { isValidTime24, parseDateToIso } from '@/lib/date-time-validation';
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -13,9 +14,25 @@ const updateSessionPayloadSchema = z.object({
   personalNote: z.string().nullable().optional(),
   room: z.string().nullable().optional(),
   location: z.string().nullable().optional(),
-  date: z.string().optional(),
-  startTime: z.string().optional(),
-  endTime: z.string().optional(),
+  date: z
+    .string()
+    .refine((v) => parseDateToIso(v) !== null, {
+      message: 'Ngày học không hợp lệ (dd/MM/yyyy hoặc yyyy-MM-dd)',
+    })
+    .transform((v) => parseDateToIso(v)!)
+    .optional(),
+  startTime: z
+    .string()
+    .refine((v) => isValidTime24(v), {
+      message: 'Giờ bắt đầu phải đúng định dạng HH:mm',
+    })
+    .optional(),
+  endTime: z
+    .string()
+    .refine((v) => isValidTime24(v), {
+      message: 'Giờ kết thúc phải đúng định dạng HH:mm',
+    })
+    .optional(),
   type: z.enum(['regular', 'makeup', 'moved']).optional(),
 });
 

@@ -9,6 +9,22 @@ import {
 const DATE_INVALID_MSG = 'Ngày không hợp lệ (định dạng dd/MM/yyyy hoặc yyyy-MM-dd)';
 const TIME_INVALID_MSG = 'Giờ phải đúng định dạng HH:mm (00:00–23:59)';
 
+export const USERNAME_REGEX = /^[a-zA-Z0-9._]{3,30}$/;
+export const USERNAME_INVALID_MSG =
+  'Tên đăng nhập dài 3–30 ký tự, chỉ gồm chữ cái, số, dấu chấm (.) hoặc gạch dưới (_) và không chứa @';
+
+export const optionalUsernameSchema = z
+  .string()
+  .optional()
+  .transform((value) => {
+    if (value === undefined) return undefined;
+    const trimmed = value.trim().toLowerCase();
+    return trimmed === '' ? undefined : trimmed;
+  })
+  .refine((value) => value === undefined || (!value.includes('@') && USERNAME_REGEX.test(value)), {
+    message: USERNAME_INVALID_MSG,
+  });
+
 function dateStringSchema(requiredMessage: string) {
   return z
     .string()

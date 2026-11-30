@@ -71,13 +71,13 @@ export default async function HomePage() {
   }
 
   return (
-    <div className="min-h-dvh flex flex-col bg-background text-foreground">
+    <div className="min-h-dvh flex flex-col overflow-x-clip bg-background text-foreground">
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto h-16 px-4 sm:px-6 flex items-center justify-between gap-4">
-          <Link href="/" className="flex items-center gap-2.5">
-            <BrandLogo size={36} className="w-9 h-9" />
-            <span className="text-lg font-bold tracking-tight">WebSchedule</span>
+        <div className="max-w-6xl mx-auto h-16 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <Link href="/" className="flex items-center gap-2 shrink-0">
+            <BrandLogo size={32} className="w-8 h-8 sm:w-9 sm:h-9" />
+            <span className="text-base sm:text-lg font-bold tracking-tight">WebSchedule</span>
           </Link>
 
           <nav aria-label="Điều hướng trang chủ" className="hidden md:flex items-center gap-6 text-sm font-medium text-muted-foreground">
@@ -89,14 +89,16 @@ export default async function HomePage() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-2.5">
-            <Button variant="ghost" size="sm" asChild>
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <Button variant="ghost" size="sm" className="px-2.5 sm:px-3" asChild>
               <Link href="/login">Đăng nhập</Link>
             </Button>
-            <Button size="sm" asChild>
+            <Button size="sm" className="px-2.5 sm:px-3" asChild>
               <Link href="/login?tab=register">
-                Bắt đầu ngay
-                <ArrowRight className="w-4 h-4" />
+                <span>
+                  Bắt đầu<span className="hidden sm:inline"> ngay</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </Link>
             </Button>
           </div>

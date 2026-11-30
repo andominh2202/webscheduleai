@@ -10,20 +10,31 @@ const providers = [
   Credentials({
     name: 'credentials',
     credentials: {
-      email: { label: 'Email', type: 'email' },
+      identifier: { label: 'Email hoặc Tên đăng nhập', type: 'text' },
+      email: { label: 'Email', type: 'text' },
       password: { label: 'Mật khẩu', type: 'password' },
     },
     async authorize(credentials) {
-      if (!credentials?.email || !credentials?.password) return null;
+      const rawIdentifier = String(
+        credentials?.identifier ?? credentials?.email ?? ''
+      )
+        .trim()
+        .toLowerCase();
+      const password =
+        typeof credentials?.password === 'string' ? credentials.password : '';
 
-      const email = (credentials.email as string).trim().toLowerCase();
-      const password = credentials.password as string;
+      if (!rawIdentifier || !password) return null;
 
-      let user = await prisma.user.findUnique({
-        where: { email },
+      let user = await prisma.user.findFirst({
+        where: {
+          OR: [
+            { email: { equals: rawIdentifier, mode: 'insensitive' } },
+            { username: { equals: rawIdentifier, mode: 'insensitive' } },
+          ],
+        },
       });
 
-      if (!user) {
+      if (!user || !user.password) {
         return null;
       }
 
@@ -76,7 +87,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     maxAge: 30 * 24 * 60 * 60, // 30 days
   },
   trustHost: true,
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || 'webschedule-super-secret-key-32chars-min-length-dev',
+  secret:
+    process.env.AUTH_SECRET ||
+    process.env.NEXTAUTH_SECRET ||
+    (process.env.NODE_ENV !== 'production'
+      ? 'webschedule-super-secret-key-32chars-min-length-dev'
+      : undefined),
   pages: {
     signIn: '/login',
   },

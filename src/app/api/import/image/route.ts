@@ -8,14 +8,18 @@ import {
   parseDateToIso,
 } from '@/lib/date-time-validation';
 import { parseOcrDay } from '@/lib/schedule-import';
+import {
+  extractJsonArrayFromLlm,
+  parseExamOcrRows,
+  VIETNAMESE_EXAM_OCR_PROMPT,
+} from '@/lib/exam-ocr';
 
 export const runtime = 'nodejs';
 
 type OcrMode = 'schedule' | 'exam';
-type ExamType = 'quiz' | 'midterm' | 'final' | 'other';
 
 const SCHEDULE_PROMPT = `Đọc ảnh bảng thời khóa biểu hoặc bảng danh sách đăng ký học phần tiếng Việt. Chỉ trả JSON array (không markdown). Mỗi phần tử gồm:
-- name: tên môn học / tên lớp học phần
+- name: tên môn học / tên lớp học phần (tiếng Việt có dấu, KHÔNG lấy nhầm mã học phần hay phòng học)
 - courseCode: mã học phần / mã lớp học phần (nếu không có thì để rỗng "")
 - credits: số tín chỉ (số nguyên, mặc định 0)
 - dayText: chép nguyên văn thứ học như "Thứ 2", "Thứ 3", "Thứ 7", "Chủ nhật"; KHÔNG đổi thành số; nếu bảng không có cột thứ học thì để ""
@@ -29,34 +33,7 @@ const SCHEDULE_PROMPT = `Đọc ảnh bảng thời khóa biểu hoặc bảng d
 - lastWeek: số tuần kết thúc (mặc định 0)
 Hỗ trợ cả bảng đầy đủ có chuỗi như "Thứ 3,ca 1,tuần 1-19,D6.205" lẫn bảng danh sách đăng ký học phần chỉ có Mã lớp, Tên lớp, Ngày bắt đầu, Ngày kết thúc (không có Thứ/Ca/Phòng). Tuyệt đối không đảo ngày và tháng, không chuyển ngày sang định dạng Mỹ (ví dụ 04/01/2027 là ngày 4 tháng 1 năm 2027). Chỉ lấy dòng môn học, bỏ hàng tiêu đề và hàng hủy.`;
 
-const EXAM_PROMPT = `Đọc ảnh bảng lịch thi tiếng Việt. Chỉ trả JSON array (không markdown). Mỗi phần tử gồm:
-- courseName: tên môn học / tên học phần
-- courseCode: mã học phần / mã môn (nếu không có để "")
-- title: tên kỳ thi ngắn gọn (ví dụ "Thi cuối kỳ", "Thi giữa kỳ", "Kiểm tra quá trình")
-- type: một trong "quiz" | "midterm" | "final" | "other" (cuối kỳ/kết thúc học phần -> "final", giữa kỳ -> "midterm", kiểm tra -> "quiz", khác -> "other")
-- date: chép nguyên văn ngày thi DD/MM/YYYY (tuyệt đối không đảo ngày và tháng, không chuyển sang định dạng Mỹ)
-- startTime: giờ bắt đầu thi dạng HH:mm (24h) nếu có, ngược lại để ""
-- endTime: giờ kết thúc thi dạng HH:mm (24h) nếu có, ngược lại để ""
-- room: phòng thi (ví dụ "A2.301", "Hội trường A") hoặc ""
-- location: địa điểm / cơ sở thi nếu có, ngược lại để ""
-- notes: ghi chú quan trọng như hình thức thi, số báo danh, ca thi, ghi chú khác (hoặc "")
-Chỉ lấy các dòng lịch thi thực tế, bỏ hàng tiêu đề và dòng ghi chú chung.`;
-
-function normalizeExamType(rawType: unknown, title: string, notes: string): ExamType {
-  const t = String(rawType ?? '').trim().toLowerCase();
-  if (t === 'quiz' || t === 'midterm' || t === 'final' || t === 'other') return t;
-  const combined = `${title} ${notes}`.toLowerCase();
-  if (combined.includes('giữa kỳ') || combined.includes('giua ky') || combined.includes('midterm')) {
-    return 'midterm';
-  }
-  if (combined.includes('kiểm tra') || combined.includes('kiem tra') || combined.includes('quiz')) {
-    return 'quiz';
-  }
-  if (combined.includes('cuối kỳ') || combined.includes('cuoi ky') || combined.includes('kết thúc') || combined.includes('final')) {
-    return 'final';
-  }
-  return 'final';
-}
+const EXAM_PROMPT = VIETNAMESE_EXAM_OCR_PROMPT;
 
 export async function POST(req: NextRequest) {
   try {
@@ -166,72 +143,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      const start = raw.indexOf('[');
-      const end = raw.lastIndexOf(']');
-      try {
-        if (start < 0 || end <= start) throw new Error('No JSON array');
-        parsed = JSON.parse(raw.slice(start, end + 1));
-      } catch {
-        console.error('[OpenRouter OCR] invalid completion JSON', {
-          model,
-          mode,
-          finishReason: choice?.finish_reason,
-          length: raw.length,
-          preview: raw.slice(0, 120),
-        });
-        return NextResponse.json(
-          {
-            error:
-              choice?.finish_reason === 'length'
-                ? 'Model trả dữ liệu quá dài và bị cắt. Hãy thử ảnh ít dòng hơn.'
-                : 'Model trả kết quả không đúng định dạng JSON. Hãy thử lại hoặc đổi model vision.',
-          },
-          { status: 502 }
-        );
-      }
-    }
-
-    if (!Array.isArray(parsed)) {
-      throw new Error(mode === 'exam' ? 'Không đọc được bảng lịch thi' : 'Không đọc được bảng học phần');
+    const parsed = extractJsonArrayFromLlm(raw);
+    if (!parsed) {
+      console.error('[OpenRouter OCR] invalid completion JSON', {
+        model,
+        mode,
+        finishReason: choice?.finish_reason,
+        length: raw.length,
+        preview: raw.slice(0, 120),
+      });
+      return NextResponse.json(
+        {
+          error:
+            choice?.finish_reason === 'length'
+              ? 'Model trả dữ liệu quá dài và bị cắt. Hãy thử ảnh ít dòng hơn.'
+              : 'Model trả kết quả không đúng định dạng JSON. Hãy thử lại với ảnh rõ hơn.',
+        },
+        { status: 502 }
+      );
     }
 
     if (mode === 'exam') {
-      const rows = parsed
-        .slice(0, 80)
-        .map((item: Record<string, unknown>) => {
-          const courseName = String(item.courseName || item.name || '').trim().slice(0, 150);
-          const courseCode = String(item.courseCode || '').trim().slice(0, 80);
-          const notes = String(item.notes || '').trim().slice(0, 300);
-          const rawTitle = String(item.title || '').trim().slice(0, 150);
-          const title = rawTitle || (courseName ? `Thi ${courseName}` : '');
-          const type = normalizeExamType(item.type, title, notes);
-          const date = parseDateToIso(item.date) || '';
-          const startTime = normalizeTime24(item.startTime) || '';
-          let endTime = normalizeTime24(item.endTime) || '';
-          if (startTime && endTime && !isValidTimeRange(startTime, endTime)) {
-            endTime = '';
-          }
-          const room = String(item.room || '').trim().slice(0, 80);
-          const location = String(item.location || '').trim().slice(0, 120);
-
-          return {
-            courseName,
-            courseCode,
-            title,
-            type,
-            date,
-            startTime,
-            endTime,
-            room,
-            location,
-            notes,
-          };
-        })
-        .filter((row) => row.courseName || row.title);
+      const rows = parseExamOcrRows(parsed, 80);
 
       if (rows.length === 0) {
         return NextResponse.json(
@@ -244,9 +177,10 @@ export async function POST(req: NextRequest) {
     }
 
     // mode === 'schedule'
-    const rows = parsed
+    const rows = (parsed as Array<Record<string, unknown>>)
       .slice(0, 80)
-      .map((item: Record<string, unknown>) => {
+      .filter((item) => Boolean(item) && typeof item === 'object')
+      .map((item) => {
         const name = String(item.name || '').trim().slice(0, 150);
         const courseCode = String(item.courseCode || '').trim().slice(0, 80);
         const dayOfWeek = parseOcrDay(item.dayText) ?? -1;
@@ -296,6 +230,12 @@ export async function POST(req: NextRequest) {
       hasMissingSchedule: rows.some((row) => row.needsSchedule),
     });
   } catch (error) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      return NextResponse.json(
+        { error: 'Quá thời gian xử lý AI OCR (60 giây). Hãy cắt gọn vùng bảng hoặc thử lại.' },
+        { status: 504 }
+      );
+    }
     return handleApiError(error, 'Không thể nhận diện dữ liệu từ ảnh');
   }
 }

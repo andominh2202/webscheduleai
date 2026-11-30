@@ -1,10 +1,12 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ClipboardList, Loader2 } from 'lucide-react';
 import { AssignmentFormData, assignmentSchema } from '@/lib/validations';
+import { toVnDateString } from '@/lib/timezone';
 import { cn, PRIORITY_LABELS } from '@/lib/utils';
 import {
   Dialog,
@@ -53,20 +55,13 @@ const PRIORITY_DOT_COLORS: Record<string, string> = {
   urgent: 'bg-rose-500',
 };
 
-function formatLocalYmd(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function toDateInputValue(dateStr?: string | null, offsetDays = 1): string {
   if (!dateStr) {
-    return formatLocalYmd(new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000));
+    return toVnDateString(new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000));
   }
   const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return formatLocalYmd(new Date());
-  return formatLocalYmd(d);
+  if (Number.isNaN(d.getTime())) return toVnDateString(new Date());
+  return toVnDateString(d);
 }
 
 const DUE_QUICK_OPTIONS = [
@@ -121,9 +116,27 @@ export function AssignmentFormDialog({
   } = form;
 
   const watchedDueDate = watch('dueDate');
+  const watchedCourseId = watch('courseId');
+  const wasOpenRef = React.useRef(false);
+  const activeAssignmentIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    const nextId = assignment?.id || null;
+    if (wasOpenRef.current && activeAssignmentIdRef.current === nextId) {
+      if (!watchedCourseId && (defaultCourseId || courses[0]?.id)) {
+        setValue('courseId', defaultCourseId || courses[0]?.id || '');
+      }
+      return;
+    }
+
+    wasOpenRef.current = true;
+    activeAssignmentIdRef.current = nextId;
+
     if (assignment) {
       reset({
         title: assignment.title,
@@ -145,7 +158,7 @@ export function AssignmentFormDialog({
         sessionId: defaultSessionId,
       });
     }
-  }, [open, assignment, courses, defaultCourseId, defaultSessionId, reset]);
+  }, [open, assignment, courses, defaultCourseId, defaultSessionId, watchedCourseId, setValue, reset]);
 
   const onSubmit = async (values: AssignmentFormData) => {
     setSubmitting(true);
@@ -216,25 +229,36 @@ export function AssignmentFormDialog({
             <Label htmlFor="assignment-course">
               Môn học <span className="text-destructive">*</span>
             </Label>
-            <Controller
-              control={control}
-              name="courseId"
-              render={({ field }) => (
-                <Select value={field.value} onValueChange={field.onChange}>
-                  <SelectTrigger
-                    id="assignment-course"
-                    aria-invalid={Boolean(errors.courseId)}
-                    aria-describedby={errors.courseId ? 'assignment-course-error' : undefined}
-                  >
-                    <SelectValue placeholder="Chọn môn học" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {courses.length === 0 ? (
-                      <div className="px-3 py-2 text-xs text-muted-foreground">
-                        Chưa có môn học nào. Hãy tạo môn học trước.
-                      </div>
-                    ) : (
-                      courses.map((c) => (
+            {courses.length === 0 ? (
+              <div className="rounded-md border border-dashed border-amber-400/70 bg-amber-50/50 dark:bg-amber-950/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                <span>Chưa có môn học nào. Hãy tạo môn học trước.</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs shrink-0"
+                  asChild
+                >
+                  <Link href="/courses?action=add" onClick={() => onOpenChange(false)}>
+                    Tạo môn học
+                  </Link>
+                </Button>
+              </div>
+            ) : (
+              <Controller
+                control={control}
+                name="courseId"
+                render={({ field }) => (
+                  <Select value={field.value} onValueChange={field.onChange}>
+                    <SelectTrigger
+                      id="assignment-course"
+                      aria-invalid={Boolean(errors.courseId)}
+                      aria-describedby={errors.courseId ? 'assignment-course-error' : undefined}
+                    >
+                      <SelectValue placeholder="Chọn môn học" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {courses.map((c) => (
                         <SelectItem key={c.id} value={c.id}>
                           <div className="flex items-center gap-2">
                             <span
@@ -249,12 +273,12 @@ export function AssignmentFormDialog({
                             )}
                           </div>
                         </SelectItem>
-                      ))
-                    )}
-                  </SelectContent>
-                </Select>
-              )}
-            />
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            )}
             {errors.courseId && (
               <p id="assignment-course-error" role="alert" className="text-xs text-destructive">
                 {errors.courseId.message}

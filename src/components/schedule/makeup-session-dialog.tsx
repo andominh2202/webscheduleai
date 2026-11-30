@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import {
   AlertCircle,
   CalendarPlus,
@@ -163,7 +164,7 @@ export function MakeupSessionDialog({
           content: content.trim() || undefined,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data?.error || 'Không thể tạo buổi học');
       }
@@ -205,8 +206,19 @@ export function MakeupSessionDialog({
           <div className="space-y-1.5">
             <Label htmlFor="makeup-course-select">Môn học *</Label>
             {courses.length === 0 ? (
-              <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
-                Bạn chưa có môn học nào trong học kỳ này. Hãy tạo môn học hoặc nhập lịch trước.
+              <div className="rounded-lg border border-dashed border-amber-400/70 bg-amber-50/50 dark:bg-amber-950/20 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                <span>Bạn chưa có môn học nào trong học kỳ này.</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs shrink-0"
+                  asChild
+                >
+                  <Link href="/courses?action=add" onClick={() => onOpenChange(false)}>
+                    Tạo môn học
+                  </Link>
+                </Button>
               </div>
             ) : (
               <Select value={courseId} onValueChange={setCourseId}>

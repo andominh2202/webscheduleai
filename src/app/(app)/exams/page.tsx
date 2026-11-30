@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn, EXAM_TYPE_LABELS } from '@/lib/utils';
+import { parseVnDate, toVnDateString } from '@/lib/timezone';
 import { getCached, invalidateCache, setCached } from '@/lib/client-cache';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -82,13 +83,9 @@ function useDebouncedValue<T>(value: T, delay = 200): T {
   return debounced;
 }
 
-function getStartOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-}
-
 function getDaysDiff(dateStr: string): number {
-  const target = getStartOfDay(new Date(dateStr));
-  const today = getStartOfDay(new Date());
+  const target = parseVnDate(toVnDateString(dateStr));
+  const today = parseVnDate(toVnDateString(new Date()));
   return Math.round((target.getTime() - today.getTime()) / 86400000);
 }
 

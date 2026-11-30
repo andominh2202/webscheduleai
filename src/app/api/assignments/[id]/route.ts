@@ -4,13 +4,20 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { parseVnDate } from '@/lib/timezone';
+import { parseDateToIso } from '@/lib/date-time-validation';
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 const updateAssignmentSchema = z.object({
   title: z.string().min(1).optional(),
   description: z.string().nullable().optional(),
-  dueDate: z.string().optional(),
+  dueDate: z
+    .string()
+    .refine((v) => parseDateToIso(v) !== null, {
+      message: 'Hạn nộp không hợp lệ (dd/MM/yyyy hoặc yyyy-MM-dd)',
+    })
+    .transform((v) => parseDateToIso(v)!)
+    .optional(),
   completed: z.boolean().optional(),
   priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
   courseId: z.string().min(1).optional(),
@@ -62,6 +69,15 @@ export async function PUT(req: NextRequest, context: RouteContext) {
       });
       if (!course) {
         return NextResponse.json({ error: 'Môn học không tồn tại' }, { status: 404 });
+      }
+    }
+
+    if (parsed.sessionId) {
+      const sess = await prisma.courseSession.findFirst({
+        where: { id: parsed.sessionId, course: { userId } },
+      });
+      if (!sess) {
+        return NextResponse.json({ error: 'Buổi học không tồn tại' }, { status: 404 });
       }
     }
 

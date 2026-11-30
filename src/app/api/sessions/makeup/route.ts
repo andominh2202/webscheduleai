@@ -4,12 +4,29 @@ import { prisma } from '@/lib/prisma';
 import { checkSessionConflicts, requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { parseVnDate } from '@/lib/timezone';
+import { isValidTime24, parseDateToIso } from '@/lib/date-time-validation';
 
 const makeupSessionSchema = z.object({
   courseId: z.string().min(1, 'Chọn môn học'),
-  date: z.string().min(1, 'Chọn ngày học'),
-  startTime: z.string().min(1, 'Nhập giờ bắt đầu'),
-  endTime: z.string().min(1, 'Nhập giờ kết thúc'),
+  date: z
+    .string()
+    .min(1, 'Chọn ngày học')
+    .refine((v) => parseDateToIso(v) !== null, {
+      message: 'Ngày học không hợp lệ (dd/MM/yyyy hoặc yyyy-MM-dd)',
+    })
+    .transform((v) => parseDateToIso(v)!),
+  startTime: z
+    .string()
+    .min(1, 'Nhập giờ bắt đầu')
+    .refine((v) => isValidTime24(v), {
+      message: 'Giờ bắt đầu phải đúng định dạng HH:mm',
+    }),
+  endTime: z
+    .string()
+    .min(1, 'Nhập giờ kết thúc')
+    .refine((v) => isValidTime24(v), {
+      message: 'Giờ kết thúc phải đúng định dạng HH:mm',
+    }),
   room: z.string().optional(),
   location: z.string().optional(),
   type: z.enum(['makeup', 'moved', 'regular']).default('makeup'),

@@ -15,6 +15,7 @@ import {
 import {
   assignmentSchema,
   examSchema,
+  optionalUsernameSchema,
   scheduleSchema,
   semesterSchema,
   sessionUpdateSchema,
@@ -246,6 +247,22 @@ test('examSchema: validates date, optional HH:mm times, and startTime < endTime'
     courseId: 'c1',
   });
   assert.equal(badTimeFormat.success, false);
+});
+
+test('optionalUsernameSchema: enforces 3-30 chars [a-zA-Z0-9._], no @, lowercases', () => {
+  const ok = optionalUsernameSchema.safeParse('  Minh.An_06 ');
+  assert.equal(ok.success, true);
+  if (ok.success) assert.equal(ok.data, 'minh.an_06');
+
+  const empty = optionalUsernameSchema.safeParse('   ');
+  assert.equal(empty.success, true);
+  if (empty.success) assert.equal(empty.data, undefined);
+
+  assert.equal(optionalUsernameSchema.safeParse('ab').success, false); // < 3 chars
+  assert.equal(optionalUsernameSchema.safeParse('a'.repeat(31)).success, false); // > 30 chars
+  assert.equal(optionalUsernameSchema.safeParse('user@mail.com').success, false); // contains @
+  assert.equal(optionalUsernameSchema.safeParse('minh an').success, false); // spaces
+  assert.equal(optionalUsernameSchema.safeParse('minh-an').success, false); // hyphen disallowed
 });
 
 console.log(`PASS ${passed} date-time & schema validation tests`);

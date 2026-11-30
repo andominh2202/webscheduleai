@@ -4,15 +4,31 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { parseVnDate } from '@/lib/timezone';
+import { isValidTime24, isValidTimeRange, parseDateToIso } from '@/lib/date-time-validation';
 
 type RouteContext = { params: Promise<{ id: string }> };
+
+const optionalNullableTime = z
+  .string()
+  .nullable()
+  .optional()
+  .refine(
+    (v) => v === undefined || v === null || v.trim() === '' || isValidTime24(v),
+    { message: 'Giờ thi phải đúng định dạng HH:mm (00:00–23:59)' }
+  );
 
 const updateExamSchema = z.object({
   title: z.string().min(1).optional(),
   type: z.enum(['quiz', 'midterm', 'final', 'other']).optional(),
-  date: z.string().optional(),
-  startTime: z.string().nullable().optional(),
-  endTime: z.string().nullable().optional(),
+  date: z
+    .string()
+    .refine((v) => parseDateToIso(v) !== null, {
+      message: 'Ngày thi không hợp lệ (dd/MM/yyyy hoặc yyyy-MM-dd)',
+    })
+    .transform((v) => parseDateToIso(v)!)
+    .optional(),
+  startTime: optionalNullableTime,
+  endTime: optionalNullableTime,
   room: z.string().nullable().optional(),
   location: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
@@ -65,6 +81,17 @@ export async function PUT(req: NextRequest, context: RouteContext) {
       if (!course) {
         return NextResponse.json({ error: 'Môn học không tồn tại' }, { status: 404 });
       }
+    }
+
+    const nextStartTime =
+      parsed.startTime !== undefined ? parsed.startTime?.trim() || null : existing.startTime;
+    const nextEndTime =
+      parsed.endTime !== undefined ? parsed.endTime?.trim() || null : existing.endTime;
+    if (nextStartTime && nextEndTime && !isValidTimeRange(nextStartTime, nextEndTime)) {
+      return NextResponse.json(
+        { error: 'Giờ kết thúc phải sau giờ bắt đầu' },
+        { status: 400 }
+      );
     }
 
     const updated = await prisma.exam.update({

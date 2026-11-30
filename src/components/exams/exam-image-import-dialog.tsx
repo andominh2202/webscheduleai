@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { matchExamCourse } from '@/lib/exam-ocr';
 import type { ExamCourseOption } from '@/components/exams/exam-form-dialog';
 
 type ExamOcrRow = {
@@ -52,22 +53,11 @@ const TYPE_LABELS: Record<ExamOcrRow['type'], string> = {
   other: 'Khác',
 };
 
-function normalize(value: string) {
-  return value.trim().toLocaleLowerCase('vi').normalize('NFC');
-}
-
 function matchCourse(row: Omit<ExamOcrRow, 'courseId'>, courses: ExamCourseOption[]) {
-  const code = normalize(row.courseCode);
-  if (code) {
-    const byCode = courses.find((course) => normalize(course.courseCode || '') === code);
-    if (byCode) return byCode.id;
-  }
-  const name = normalize(row.courseName);
-  if (name) {
-    const byName = courses.find((course) => normalize(course.name) === name);
-    if (byName) return byName.id;
-  }
-  return '';
+  return matchExamCourse(
+    { courseCode: row.courseCode, courseName: row.courseName },
+    courses
+  ).courseId;
 }
 
 export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: Props) {
@@ -145,13 +135,12 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
     }
 
     setSaving(true);
-    let saved = 0;
     try {
-      for (const row of rows) {
-        const response = await fetch('/api/exams', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+      const response = await fetch('/api/exams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          exams: rows.map((row) => ({
             title: row.title.trim(),
             type: row.type,
             date: row.date,
@@ -161,24 +150,18 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
             location: row.location || undefined,
             notes: row.notes || undefined,
             courseId: row.courseId,
-          }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(data.error || `Không thể lưu dòng ${saved + 1}`);
-        }
-        saved += 1;
+          })),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || 'Không thể lưu danh sách lịch thi');
       }
-      toast.success(`Đã lưu ${saved} lịch thi.`);
+      toast.success(`Đã lưu ${data.count ?? rows.length} lịch thi.`);
       onSaved();
       onOpenChange(false);
     } catch (error) {
-      if (saved > 0) {
-        toast.warning(`Đã lưu ${saved}/${rows.length} lịch thi. ${error instanceof Error ? error.message : 'Có lỗi khi lưu'}`);
-        onSaved();
-      } else {
-        toast.error(error instanceof Error ? error.message : 'Lưu lịch thi thất bại');
-      }
+      toast.error(error instanceof Error ? error.message : 'Lưu lịch thi thất bại');
     } finally {
       setSaving(false);
     }
