@@ -172,12 +172,21 @@ export function getCoursePalette(color?: string | null): CourseColorPalette {
   return palette;
 }
 
-const SHIFT_START_HOURS: Record<number, string> = {
+const SHIFT_BY_HOUR: Record<number, string> = {
   7: 'Ca 1',
+  8: 'Ca 1',
   9: 'Ca 2',
+  10: 'Ca 2',
+  11: 'Ca 2',
+  12: 'Trưa',
   13: 'Ca 3',
+  14: 'Ca 3',
   15: 'Ca 4',
+  16: 'Ca 4',
+  17: 'Ca 4',
   18: 'Ca 5',
+  19: 'Ca 5',
+  20: 'Ca 5',
 };
 
 const PERIOD_HOURS: Record<number, { label: string; time?: string }> = {
@@ -564,21 +573,21 @@ export function WeekView({
         )}
       >
         <div className="space-y-0.5 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-[9.5px] sm:text-[10px] font-medium tabular-nums">
+          <div className="flex flex-nowrap items-center justify-between gap-1 text-[9px] xl:text-[10px] font-medium tabular-nums">
             <span
               className={cn(
-                'font-semibold tracking-tight whitespace-nowrap',
+                'font-semibold tracking-tighter whitespace-nowrap min-w-0 truncate',
                 !isCancelled && 'text-[var(--c-sub)] dark:text-[var(--c-dark-sub)]'
               )}
             >
               {props.startTime}-{props.endTime}
             </span>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               {shiftLabel && (
                 <span
                   className={cn(
-                    'rounded px-1 py-[1px] text-[9px] font-bold leading-none whitespace-nowrap',
+                    'rounded px-1 py-[1px] text-[8.5px] xl:text-[9.5px] font-bold leading-none whitespace-nowrap',
                     isCancelled
                       ? 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                       : 'bg-[var(--c-badge)] dark:bg-[var(--c-dark-badge)] text-[var(--c-text)] dark:text-[var(--c-dark-text)]'
@@ -687,14 +696,21 @@ export function WeekView({
         const displayTime =
           h === 18 && hasEveningSession ? '18:15' : `${String(h).padStart(2, '0')}:00`;
         const shiftHint =
-          h === 18 && !hasEveningSession ? undefined : SHIFT_START_HOURS[h];
+          h === 18 && !hasEveningSession ? undefined : SHIFT_BY_HOUR[h];
         return (
-          <div className="flex flex-col items-end pr-1.5 leading-tight whitespace-nowrap">
+          <div className="inline-flex flex-row items-center justify-end gap-1.5 pr-1.5 leading-none whitespace-nowrap">
             <span className="text-[10px] sm:text-[11px] font-medium text-muted-foreground tabular-nums">
               {displayTime}
             </span>
             {shiftHint && (
-              <span className="text-[9px] font-semibold text-primary/80">
+              <span
+                className={cn(
+                  'rounded px-1 py-[1px] text-[9px] font-semibold',
+                  shiftHint === 'Trưa'
+                    ? 'bg-muted text-muted-foreground'
+                    : 'bg-primary/10 text-primary'
+                )}
+              >
                 {shiftHint}
               </span>
             )}
