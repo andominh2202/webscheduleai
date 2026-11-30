@@ -31,7 +31,8 @@
 ## Công nghệ sử dụng
 
 - **Frontend**: Next.js 15 (App Router), TypeScript, Tailwind CSS, Radix UI / shadcn-style, Lucide Icons, FullCalendar, Tiptap, React Hook Form + Zod.
-- **Backend & Database**: Next.js API Routes, Prisma ORM, SQLite (mặc định local, dễ chuyển sang PostgreSQL), NextAuth v5 (Auth.js).
+- **Backend & Database**: Next.js API Routes, Prisma ORM (`@prisma/adapter-pg`), PostgreSQL (chạy trực tiếp trên server Samsung-Termux), NextAuth v5 (Auth.js).
+- **Hạ tầng Server (Samsung-Termux)**: PM2 (`webscheduleai`, `auto-update`, `adminer`, `cf-tunnel`, `quan-ly-file`), tự động rebuild/restart khi có `git push` hoặc file `.rebuild-trigger` thông qua `auto-update.sh` (poll mỗi 10 giây). Xem chi tiết quy tắc làm việc cho AI Agent tại `AGENTS.md`.
 
 ## Hướng dẫn cài đặt và chạy dự án
 
@@ -43,10 +44,11 @@ npm install
 
 ### 2. Cấu hình biến môi trường
 
-Dự án đã có sẵn file `.env` mặc định dùng SQLite (`file:./dev.db`). Nếu muốn dùng PostgreSQL hoặc bật Google OAuth, chỉnh sửa file `.env`:
+Cấu hình file `.env` kết nối PostgreSQL và NextAuth:
 
 ```env
-DATABASE_URL="file:./dev.db"
+DATABASE_URL="postgresql://user:password@localhost:5432/webschedule?schema=public"
+DIRECT_URL="postgresql://user:password@localhost:5432/webschedule?schema=public"
 AUTH_SECRET="your-secret-key"
 NEXTAUTH_URL="http://localhost:3000"
 
@@ -57,6 +59,15 @@ AUTH_GOOGLE_SECRET=""
 
 ### 3. Khởi tạo cơ sở dữ liệu và dữ liệu mẫu
 
+Trên Termux (Android), nạp schema trực tiếp bằng `psql` và `prisma/init.sql` (thay cho `prisma db push`):
+
+```bash
+set -a && source .env && set +a
+psql "${DIRECT_URL%%\?*}" -f prisma/init.sql
+npm run db:seed
+```
+
+Trên môi trường desktop, có thể dùng:
 ```bash
 npm run db:push
 npm run db:seed
@@ -83,9 +94,11 @@ npm run start
 
 Mở trình duyệt tại `http://localhost:3000`.
 
-### 5. Kiểm thử logic lịch học
+### 5. Kiểm thử logic
 
 ```bash
-npx tsx scripts/verify-logic.ts
+npm run typecheck
+npm run test:import
+npm run test:validation
 ```
 
