@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "dev:turbo": "next dev --turbopack",
-    "build": "next build",
+    "build": "npx prisma generate && next build",
     "start": "next start -H 0.0.0.0 -p 3000",
     "start:server": "NODE_OPTIONS=\"--max-old-space-size=1024\" next start -H 0.0.0.0 -p 3000",
     "lint": "next lint",
