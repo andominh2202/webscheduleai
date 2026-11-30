@@ -23,7 +23,7 @@ const SCHEDULE_PROMPT = `Đọc ảnh bảng thời khóa biểu hoặc bảng d
 - courseCode: mã học phần / mã lớp học phần (nếu không có thì để rỗng "")
 - credits: số tín chỉ (số nguyên, mặc định 0)
 - dayText: chép nguyên văn thứ học như "Thứ 2", "Thứ 3", "Thứ 7", "Chủ nhật"; KHÔNG đổi thành số; nếu bảng không có cột thứ học thì để ""
-- ca: số ca 1/2/3/4 hoặc null nếu không có
+- ca: số ca 1/2/3/4/5 (ca 5 là ca tối 18:15-21:00, tiết 13-16) hoặc null nếu không có
 - startTime: giờ bắt đầu dạng HH:mm (24h) nếu ảnh ghi rõ giờ, ngược lại để ""
 - endTime: giờ kết thúc dạng HH:mm (24h) nếu ảnh ghi rõ giờ, ngược lại để ""
 - room: phòng học nếu có, ngược lại để ""

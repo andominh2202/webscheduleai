@@ -75,7 +75,7 @@ const DEFAULT_PRESET_SLOTS = [
   { label: 'Ca 2', start: '09:35', end: '12:00' },
   { label: 'Ca 3', start: '13:00', end: '15:25' },
   { label: 'Ca 4', start: '15:35', end: '18:00' },
-  { label: 'Ca tối', start: '18:30', end: '21:00' },
+  { label: 'Ca 5 (Tối)', start: '18:15', end: '21:00' },
 ];
 
 const CLASS_PERIODS_STORAGE_KEY = 'webschedule-class-periods-v1';
@@ -118,14 +118,14 @@ export function MakeupSessionDialog({
       const saved = window.localStorage.getItem(CLASS_PERIODS_STORAGE_KEY);
       if (!saved) return;
       const parsed = JSON.parse(saved) as Record<string, { start?: string; end?: string }>;
-      const customSlots = [1, 2, 3, 4].map((ca, idx) => {
+      const customSlots = [1, 2, 3, 4, 5].map((ca, idx) => {
         const p = parsed[String(ca)];
         if (p?.start && p?.end && p.start < p.end) {
-          return { label: `Ca ${ca}`, start: p.start, end: p.end };
+          return { label: ca === 5 ? 'Ca 5 (Tối)' : `Ca ${ca}`, start: p.start, end: p.end };
         }
         return DEFAULT_PRESET_SLOTS[idx];
       });
-      setPresetSlots([...customSlots, DEFAULT_PRESET_SLOTS[4]]);
+      setPresetSlots(customSlots);
     } catch {
       // Fallback to default preset slots
     }

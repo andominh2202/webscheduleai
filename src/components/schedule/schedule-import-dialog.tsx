@@ -671,9 +671,9 @@ export function ScheduleImportDialog({
                 {periodEditorOpen && (
                   <div className="space-y-2 pt-2 border-t">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {[1, 2, 3, 4].map((ca) => (
+                      {[1, 2, 3, 4, 5].map((ca) => (
                         <div key={ca} className="flex items-center gap-2 text-xs">
-                          <span className="w-10 font-medium">Ca {ca}</span>
+                          <span className="w-12 font-medium">{ca === 5 ? 'Ca 5' : `Ca ${ca}`}</span>
                           <input
                             type="time"
                             value={classPeriods[ca]?.start || ''}
@@ -839,9 +839,9 @@ export function ScheduleImportDialog({
                                 className="h-8 w-full rounded-md border bg-background px-2 text-xs"
                               >
                                 <option value={0}>Tùy chỉnh</option>
-                                {[1, 2, 3, 4].map((c) => (
+                                {[1, 2, 3, 4, 5].map((c) => (
                                   <option key={c} value={c}>
-                                    Ca {c}
+                                    {c === 5 ? 'Ca 5 (Tối)' : `Ca ${c}`}
                                   </option>
                                 ))}
                               </select>

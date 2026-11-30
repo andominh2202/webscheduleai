@@ -171,22 +171,23 @@ export function getCoursePalette(color?: string | null): CourseColorPalette {
   return palette;
 }
 
-const PERIOD_HOURS: Record<number, string> = {
-  7: 'Tiết 1',
-  8: 'Tiết 2',
-  9: 'Tiết 3',
-  10: 'Tiết 4',
-  11: 'Tiết 5',
-  12: 'Nghỉ trưa',
-  13: 'Tiết 6',
-  14: 'Tiết 7',
-  15: 'Tiết 8',
-  16: 'Tiết 9',
-  17: 'Tiết 10',
-  18: 'Tiết 11',
-  19: 'Tiết 12',
-  20: 'Tiết 13',
-  21: 'Tiết 14',
+const PERIOD_HOURS: Record<number, { label: string; time?: string }> = {
+  6: { label: 'Sớm', time: '06:00' },
+  7: { label: 'Tiết 1–2', time: '07:00' },
+  8: { label: 'Tiết 2–3', time: '08:00' },
+  9: { label: 'Tiết 3–4', time: '09:00' },
+  10: { label: 'Tiết 4–5', time: '10:00' },
+  11: { label: 'Tiết 6', time: '11:00' },
+  12: { label: 'Nghỉ trưa', time: '12:00' },
+  13: { label: 'Tiết 7–8', time: '13:00' },
+  14: { label: 'Tiết 8–9', time: '14:00' },
+  15: { label: 'Tiết 9–10', time: '15:00' },
+  16: { label: 'Tiết 10–11', time: '16:00' },
+  17: { label: 'Tiết 12', time: '17:00' },
+  18: { label: 'Ca 5 · T13', time: '18:15' },
+  19: { label: 'Tiết 14–15', time: '19:00' },
+  20: { label: 'Tiết 15–16', time: '20:00' },
+  21: { label: 'Sau 21h', time: '21:00' },
 };
 
 const WEEKDAY_LABELS = [
@@ -255,12 +256,13 @@ export function WeekView({
   onSessionReschedule,
 }: WeekViewProps) {
   const calendarRef = useRef<FullCalendar | null>(null);
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const [rangeLabel, setRangeLabel] = useState<string>('');
   const [currentWeekBounds, setCurrentWeekBounds] = useState<{ start: Date; end: Date } | null>(null);
   const [calendarMode, setCalendarMode] = useState<'timeGridWeek' | 'timeGridDay'>('timeGridWeek');
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [axisMode, setAxisMode] = useState<'hour' | 'period'>('hour');
-  const [compact, setCompact] = useState(false);
+  const [compact, setCompact] = useState(true);
   const [mobileMode, setMobileMode] = useState<'agenda' | 'grid'>('grid');
   const [nowInfo, setNowInfo] = useState<{ todayKey: string; hhmm: string } | null>(null);
 
@@ -293,6 +295,41 @@ export function WeekView({
       }
     }
   }, [active, onDateRangeChange]);
+
+  useEffect(() => {
+    const el = gridContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        calendarRef.current?.getApi().updateSize();
+      });
+    });
+    observer.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [compact]);
+
+  const { slotMinTime, slotMaxTime, hasEveningSession } = useMemo(() => {
+    let hasEarly = false;
+    let hasEvening = false;
+    let hasAfter21 = false;
+    for (const s of sessions) {
+      const start = normalizeTime(s.startTime);
+      const end = normalizeTime(s.endTime);
+      if (start < '07:00') hasEarly = true;
+      if (start >= '18:00' || end > '18:00') hasEvening = true;
+      if (end > '21:00') hasAfter21 = true;
+    }
+    return {
+      slotMinTime: hasEarly ? '06:00:00' : '07:00:00',
+      slotMaxTime: hasAfter21 ? '22:00:00' : hasEvening ? '21:00:00' : '18:00:00',
+      hasEveningSession: hasEvening,
+    };
+  }, [sessions]);
 
   const isCurrentWeekDisplayed = useMemo(() => {
     if (!currentWeekBounds || !nowInfo) return true;
@@ -606,26 +643,36 @@ export function WeekView({
 
   const slotLabelContent = useCallback(
     (arg: { date: Date }) => {
+      const h = arg.date.getHours();
+      const m = arg.date.getMinutes();
       if (axisMode === 'period') {
-        const h = arg.date.getHours();
-        const m = arg.date.getMinutes();
         if (m === 0 && PERIOD_HOURS[h]) {
+          const info = PERIOD_HOURS[h];
           return (
-            <div className="flex flex-col items-end pr-1 leading-tight">
-              <span className="text-[11px] font-semibold text-foreground">
-                {PERIOD_HOURS[h]}
+            <div className="flex flex-col items-end pr-1.5 leading-tight">
+              <span className="text-[10px] sm:text-[11px] font-semibold text-foreground whitespace-nowrap">
+                {info.label}
               </span>
-              <span className="text-[10px] text-muted-foreground tabular-nums">
-                {String(h).padStart(2, '0')}:00
+              <span className="text-[9px] sm:text-[10px] text-muted-foreground tabular-nums">
+                {info.time ?? `${String(h).padStart(2, '0')}:00`}
               </span>
             </div>
           );
         }
         return '';
       }
-      return undefined;
+      if (m === 0) {
+        const displayTime =
+          h === 18 && hasEveningSession ? '18:15' : `${String(h).padStart(2, '0')}:00`;
+        return (
+          <span className="inline-block pr-1.5 text-[10px] sm:text-[11px] font-medium text-muted-foreground tabular-nums whitespace-nowrap">
+            {displayTime}
+          </span>
+        );
+      }
+      return '';
     },
-    [axisMode]
+    [axisMode, hasEveningSession]
   );
 
   const dayHeaderContent = useCallback(
@@ -820,17 +867,17 @@ export function WeekView({
             size="sm"
             onClick={() => setCompact((value) => !value)}
             className={cn('h-8 gap-1.5 text-xs', mobileMode === 'agenda' && 'hidden md:inline-flex')}
-            aria-pressed={compact}
+            aria-pressed={!compact}
           >
             {compact ? (
               <>
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span>Chi tiết</span>
+                <span>Mở rộng</span>
               </>
             ) : (
               <>
                 <Minimize2 className="w-3.5 h-3.5" />
-                <span>Thu gọn</span>
+                <span>Vừa màn hình</span>
               </>
             )}
           </Button>
@@ -878,10 +925,10 @@ export function WeekView({
 
       {/* Empty State Banner (keeps FullCalendar mounted so navigation still works smoothly) */}
       {showEmptyBanner && (
-        <div className="rounded-xl border border-dashed bg-card/70 px-4 py-5 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-3 text-center sm:text-left">
-            <div className="hidden sm:flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary shrink-0">
-              <CalendarIcon className="h-5 w-5" />
+        <div className="rounded-xl border border-dashed bg-card/70 px-3.5 py-2.5 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 text-center sm:text-left">
+            <div className="hidden sm:flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-primary shrink-0">
+              <CalendarIcon className="h-4 w-4" />
             </div>
             <div>
               <p className="text-sm font-semibold text-foreground">
@@ -1038,6 +1085,7 @@ export function WeekView({
         )}
 
         <div
+          ref={gridContainerRef}
           className={cn(
             // Prominent red current-time indicator line + glowing dot
             '[&_.fc-timegrid-now-indicator-line]:border-t-2 [&_.fc-timegrid-now-indicator-line]:border-rose-500 [&_.fc-timegrid-now-indicator-line]:z-20',
@@ -1046,11 +1094,17 @@ export function WeekView({
             '[&_.fc-timegrid-event_.fc-event-main]:p-0.5',
             '[&_.fc-timegrid-col.fc-day-today]:bg-primary/[0.025]',
             '[&_.fc-col-header-cell.fc-day-today]:bg-primary/10 [&_.fc-col-header-cell.fc-day-today_.fc-col-header-cell-cushion]:text-primary [&_.fc-col-header-cell.fc-day-today_.fc-col-header-cell-cushion]:font-bold',
+            '[&_.fc-timegrid-axis-frame]:justify-end [&_.fc-timegrid-slot-label-frame]:text-right',
             compact
-              ? 'w-full min-w-0 [&_.fc-col-header-cell-cushion]:text-[11px] sm:[&_.fc-col-header-cell-cushion]:text-xs [&_.fc-timegrid-slot]:h-[1.85em]'
+              ? cn(
+                  'w-full min-w-[640px] sm:min-w-0 [&_.fc-col-header-cell]:!py-1 [&_.fc-col-header-cell-cushion]:text-[11px] sm:[&_.fc-col-header-cell-cushion]:text-xs [&_.fc-timegrid-slot]:h-auto',
+                  showEmptyBanner
+                    ? 'h-[clamp(380px,calc(100dvh-260px),740px)]'
+                    : 'h-[clamp(430px,calc(100dvh-205px),800px)]'
+                )
               : calendarMode === 'timeGridDay'
-                ? 'w-full min-w-0 [&_.fc-timegrid-slot]:h-[2.6em]'
-                : 'min-w-[680px] sm:min-w-0 [&_.fc-timegrid-slot]:h-[2.5em]'
+                ? 'w-full min-w-0 [&_.fc-timegrid-slot]:h-[2.3em]'
+                : 'min-w-[680px] sm:min-w-0 [&_.fc-timegrid-slot]:h-[2.2em]'
           )}
         >
           <FullCalendar
@@ -1060,9 +1114,11 @@ export function WeekView({
             locale={viLocale}
             firstDay={1}
             headerToolbar={false}
-            slotMinTime="06:00:00"
-            slotMaxTime="22:00:00"
+            slotMinTime={slotMinTime}
+            slotMaxTime={slotMaxTime}
             slotDuration={compact ? '01:00:00' : '00:30:00'}
+            snapDuration="00:15:00"
+            slotLabelInterval="01:00:00"
             slotLabelContent={slotLabelContent}
             slotLabelFormat={{
               hour: '2-digit',
@@ -1075,8 +1131,8 @@ export function WeekView({
             slotEventOverlap={false}
             editable={Boolean(onSessionReschedule)}
             eventDurationEditable={Boolean(onSessionReschedule)}
-            height="auto"
-            eventMinHeight={compact ? 28 : 44}
+            height={compact ? '100%' : 'auto'}
+            eventMinHeight={compact ? 26 : 40}
             dayHeaderClassNames={compact ? 'text-[11px] sm:text-xs' : 'text-xs sm:text-sm'}
             expandRows={true}
             events={events}

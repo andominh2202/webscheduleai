@@ -97,6 +97,7 @@ const DEFAULT_CLASS_PERIODS: Record<number, ClassPeriod> = {
   2: { start: '09:35', end: '12:00' },
   3: { start: '13:00', end: '15:25' },
   4: { start: '15:35', end: '18:00' },
+  5: { start: '18:15', end: '21:00' },
 };
 const CLASS_PERIODS_STORAGE_KEY = 'webschedule-class-periods-v1';
 
@@ -233,7 +234,7 @@ export default function SchedulePage() {
       if (!saved) return;
       const parsed = JSON.parse(saved) as Record<string, ClassPeriod>;
       const merged = { ...DEFAULT_CLASS_PERIODS };
-      for (const ca of [1, 2, 3, 4]) {
+      for (const ca of [1, 2, 3, 4, 5]) {
         const period = parsed[String(ca)];
         if (
           period &&
