@@ -17,6 +17,7 @@ import {
   FileSpreadsheet,
   KeyRound,
   Loader2,
+  Lock,
   LogOut,
   Monitor,
   Moon,
@@ -100,6 +101,7 @@ export default function SettingsPage() {
 
   const [calendarToken, setCalendarToken] = React.useState<string>('');
   const [accountName, setAccountName] = React.useState<string>('');
+  const [accountUsername, setAccountUsername] = React.useState<string>('');
   const [currentPassword, setCurrentPassword] = React.useState<string>('');
   const [newPassword, setNewPassword] = React.useState<string>('');
   const [savingAccount, setSavingAccount] = React.useState(false);
@@ -156,6 +158,7 @@ export default function SettingsPage() {
       if (gStatus) setGoogleStatus(gStatus);
       if (accData) {
         setAccountName(accData.name || '');
+        setAccountUsername(accData.username || '');
         setCalendarToken(accData.calendarToken || '');
       }
     });
@@ -829,9 +832,16 @@ Script.complete();`
                     </AvatarFallback>
                   </Avatar>
                   <div className="min-w-0">
-                    <p className="font-semibold truncate">
-                      {accountName || session?.user?.name || 'Người dùng'}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-semibold truncate">
+                        {accountName || session?.user?.name || 'Người dùng'}
+                      </p>
+                      {accountUsername && (
+                        <Badge variant="secondary" className="font-mono text-xs font-normal">
+                          @{accountUsername}
+                        </Badge>
+                      )}
+                    </div>
                     <p className="text-sm text-muted-foreground truncate">
                       {session?.user?.email || 'Chưa có email'}
                     </p>
@@ -851,7 +861,7 @@ Script.complete();`
 
               <form
                 onSubmit={handleSaveAccount}
-                className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-1"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1"
               >
                 <div className="space-y-1.5">
                   <Label htmlFor="account-name" className="text-xs">
@@ -865,6 +875,27 @@ Script.complete();`
                     placeholder="VD: Đỗ Minh An"
                     className="h-9 text-sm"
                   />
+                </div>
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="account-username"
+                    className="text-xs flex items-center gap-1.5"
+                  >
+                    <span>Tên đăng nhập (Username)</span>
+                    <Lock className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                  </Label>
+                  <Input
+                    id="account-username"
+                    type="text"
+                    value={accountUsername ? `@${accountUsername}` : 'Chưa có tên đăng nhập'}
+                    readOnly
+                    disabled
+                    aria-describedby="account-username-note"
+                    className="h-9 text-sm font-mono bg-muted/60 text-muted-foreground cursor-not-allowed"
+                  />
+                  <p id="account-username-note" className="text-[11px] text-muted-foreground">
+                    Không thể thay đổi sau khi đăng ký.
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="account-current-password" className="text-xs">

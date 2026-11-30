@@ -13,6 +13,16 @@ export const USERNAME_REGEX = /^[a-zA-Z0-9._]{3,30}$/;
 export const USERNAME_INVALID_MSG =
   'Tên đăng nhập dài 3–30 ký tự, chỉ gồm chữ cái, số, dấu chấm (.) hoặc gạch dưới (_) và không chứa @';
 
+export const requiredUsernameSchema = z
+  .string()
+  .transform((value) => value.trim().toLowerCase())
+  .refine((value) => value.length > 0, {
+    message: 'Vui lòng nhập tên đăng nhập',
+  })
+  .refine((value) => !value.includes('@') && USERNAME_REGEX.test(value), {
+    message: USERNAME_INVALID_MSG,
+  });
+
 export const optionalUsernameSchema = z
   .string()
   .optional()

@@ -128,7 +128,13 @@ export default function LoginPage() {
       return;
     }
     const cleanUsername = regUsername.trim().toLowerCase();
-    if (cleanUsername && (cleanUsername.includes('@') || !USERNAME_REGEX.test(cleanUsername))) {
+    if (!cleanUsername) {
+      const msg = 'Vui lòng nhập tên đăng nhập (3–30 ký tự).';
+      setRegError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (cleanUsername.includes('@') || !USERNAME_REGEX.test(cleanUsername)) {
       setRegError(USERNAME_INVALID_MSG);
       toast.error(USERNAME_INVALID_MSG);
       return;
@@ -154,7 +160,7 @@ export default function LoginPage() {
         body: JSON.stringify({
           name: regName.trim(),
           email: regEmail.trim(),
-          ...(cleanUsername ? { username: cleanUsername } : {}),
+          username: cleanUsername,
           password: regPassword,
         }),
       });
@@ -387,10 +393,7 @@ export default function LoginPage() {
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="reg-username">
-                          Tên đăng nhập{' '}
-                          <span className="text-xs font-normal text-muted-foreground">
-                            (tùy chọn, dùng để đăng nhập nhanh)
-                          </span>
+                          Tên đăng nhập <span className="text-destructive">*</span>
                         </Label>
                         <Input
                           id="reg-username"
@@ -402,7 +405,11 @@ export default function LoginPage() {
                             setRegUsername(e.target.value);
                             if (regError) setRegError('');
                           }}
+                          required
                         />
+                        <p className="text-[11px] text-muted-foreground">
+                          Chỉ gồm chữ cái, số, dấu chấm (.) hoặc gạch dưới (_). Không thể thay đổi sau khi đăng ký.
+                        </p>
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="reg-email">Email</Label>
