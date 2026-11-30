@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getISOWeek } from 'date-fns';
 import {
   AlertCircle,
   CalendarPlus,
   CheckCircle2,
   ClipboardPaste,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Image as ImageIcon,
   Loader2,
@@ -34,6 +35,17 @@ import {
   isValidTime24,
   isValidTimeRange,
 } from '@/lib/date-time-validation';
+import {
+  detectShiftFromTime,
+  getDateRangeFromWeekRange,
+  getWeekOfYearFromIsoDate,
+} from '@/lib/schedule-import';
+
+function formatCompactDate(isoDate?: string): string {
+  if (!isoDate || !isValidIsoDate(isoDate)) return '';
+  const [y, m, d] = isoDate.split('-');
+  return `${d}/${m}/${y.slice(2)}`;
+}
 
 export interface ClassPeriod {
   start: string;
@@ -150,6 +162,7 @@ export function ScheduleImportDialog({
   const [ocrError, setOcrError] = useState<string>('');
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [periodEditorOpen, setPeriodEditorOpen] = useState(false);
+  const [showImagePreview, setShowImagePreview] = useState(true);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -197,6 +210,7 @@ export function ScheduleImportDialog({
       setOcrError('');
       setImportResult('');
       setImageRows([]);
+      setShowImagePreview(true);
 
       try {
         const formData = new FormData();
@@ -209,23 +223,51 @@ export function ScheduleImportDialog({
         const nextRows: RecognizedImageRow[] = (data.rows || []).map(
           (row: RecognizedImageRow) => {
             const withPeriod = applyPeriod(row, classPeriods);
-            const hasValidRange =
-              isValidIsoDate(withPeriod.startDate) &&
+            const inferredCa =
+              withPeriod.ca >= 1 && withPeriod.ca <= 5
+                ? withPeriod.ca
+                : detectShiftFromTime(withPeriod.startTime, withPeriod.endTime, classPeriods);
+
+            const hasValidStartDate = isValidIsoDate(withPeriod.startDate);
+            const hasValidEndDate =
               isValidIsoDate(withPeriod.endDate) &&
-              isValidDateRange(withPeriod.startDate, withPeriod.endDate);
-            const startWeek = isValidIsoDate(withPeriod.startDate)
-              ? getISOWeek(new Date(withPeriod.startDate + 'T12:00:00'))
-              : 1;
-            const endWeek = hasValidRange
-              ? getISOWeek(new Date(withPeriod.endDate + 'T12:00:00'))
-              : startWeek;
+              (!hasValidStartDate || isValidDateRange(withPeriod.startDate, withPeriod.endDate));
+
+            const startWeekFromDate = hasValidStartDate
+              ? getWeekOfYearFromIsoDate(withPeriod.startDate) ?? 0
+              : 0;
+            const endWeekFromDate = hasValidEndDate
+              ? getWeekOfYearFromIsoDate(withPeriod.endDate) ?? startWeekFromDate
+              : startWeekFromDate;
+
+            const rawFirstWeek = Number(withPeriod.firstWeek) || 0;
+            const rawLastWeek = Number(withPeriod.lastWeek) || 0;
+
+            const firstWeek = startWeekFromDate > 0 ? startWeekFromDate : rawFirstWeek;
+            const lastWeek =
+              endWeekFromDate > 0
+                ? endWeekFromDate
+                : rawLastWeek > 0
+                  ? rawLastWeek
+                  : firstWeek;
+
+            let startDate = hasValidStartDate ? withPeriod.startDate : '';
+            let endDate = hasValidEndDate ? withPeriod.endDate : '';
+            if (!startDate && firstWeek > 0) {
+              const range = getDateRangeFromWeekRange(firstWeek, lastWeek || firstWeek);
+              if (range) {
+                startDate = range.startDate;
+                endDate = range.endDate;
+              }
+            }
+
             const normalized: RecognizedImageRow = {
               ...withPeriod,
-              firstWeek:
-                withPeriod.lastWeek > 0 && withPeriod.firstWeek > 0
-                  ? withPeriod.firstWeek
-                  : startWeek,
-              lastWeek: withPeriod.lastWeek > 0 ? withPeriod.lastWeek : endWeek,
+              ca: inferredCa,
+              startDate,
+              endDate,
+              firstWeek,
+              lastWeek,
               confirmed: false,
             };
             return normalized;
@@ -240,6 +282,7 @@ export function ScheduleImportDialog({
         }
 
         setImageRows(nextRows);
+        setShowImagePreview(false);
         const missingCount = nextRows.filter((r) => Boolean(getRowValidationError(r))).length;
         if (missingCount > 0) {
           toast.warning(
@@ -312,12 +355,65 @@ export function ScheduleImportDialog({
               !isValidTime24(row.endTime),
           };
         }
-        if (key === 'credits' || key === 'firstWeek' || key === 'lastWeek') {
-          return { ...row, [key]: Number(value) || 0, confirmed: false };
+        if (key === 'credits') {
+          return { ...row, credits: Number(value) || 0, confirmed: false };
+        }
+        if (key === 'firstWeek' || key === 'lastWeek') {
+          const parsedWeek = Math.max(0, Math.min(53, Math.trunc(Number(value) || 0)));
+          const nextFirst = key === 'firstWeek' ? parsedWeek : row.firstWeek;
+          const nextLast =
+            key === 'lastWeek'
+              ? parsedWeek
+              : row.lastWeek > 0
+                ? row.lastWeek
+                : parsedWeek;
+          if (nextFirst === 0 && nextLast === 0) {
+            return {
+              ...row,
+              firstWeek: 0,
+              lastWeek: 0,
+              startDate: '',
+              endDate: '',
+              confirmed: false,
+            };
+          }
+          const effectiveFirst = nextFirst > 0 ? nextFirst : nextLast;
+          const effectiveLast = nextLast > 0 ? nextLast : effectiveFirst;
+          const baseYear = isValidIsoDate(row.startDate)
+            ? Number(row.startDate.slice(0, 4))
+            : new Date().getFullYear();
+          const range = getDateRangeFromWeekRange(effectiveFirst, effectiveLast, baseYear);
+          return {
+            ...row,
+            firstWeek: nextFirst,
+            lastWeek: nextLast,
+            startDate: range?.startDate ?? row.startDate,
+            endDate: range?.endDate ?? row.endDate,
+            confirmed: false,
+          };
+        }
+        if (key === 'startDate' || key === 'endDate') {
+          const nextRow = { ...row, [key]: String(value), confirmed: false };
+          const wStart = isValidIsoDate(nextRow.startDate)
+            ? getWeekOfYearFromIsoDate(nextRow.startDate) ?? 0
+            : 0;
+          const wEnd = isValidIsoDate(nextRow.endDate)
+            ? getWeekOfYearFromIsoDate(nextRow.endDate) ?? wStart
+            : wStart;
+          return {
+            ...nextRow,
+            firstWeek: wStart > 0 ? wStart : nextRow.firstWeek,
+            lastWeek: wEnd > 0 ? wEnd : nextRow.lastWeek,
+          };
         }
         const nextRow = { ...row, [key]: String(value), confirmed: false };
+        const nextCa =
+          key === 'startTime' || key === 'endTime'
+            ? detectShiftFromTime(nextRow.startTime, nextRow.endTime, classPeriods)
+            : nextRow.ca;
         return {
           ...nextRow,
+          ca: nextCa,
           needsSchedule:
             nextRow.dayOfWeek < 0 ||
             !isValidTime24(nextRow.startTime) ||
@@ -444,8 +540,8 @@ export function ScheduleImportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          'max-h-[92vh] overflow-y-auto transition-[max-width] duration-200',
-          imageRows.length > 0 ? 'w-[95vw] max-w-5xl' : 'max-w-xl'
+          'max-h-[94vh] overflow-y-auto transition-[max-width] duration-200',
+          imageRows.length > 0 ? 'w-[96vw] max-w-[1440px]' : 'max-w-xl'
         )}
       >
         <DialogHeader>
@@ -544,25 +640,27 @@ export function ScheduleImportDialog({
                 />
 
                 {imagePreviewUrl ? (
-                  <div className="space-y-3">
-                    <div className="relative mx-auto max-h-52 overflow-hidden rounded-lg border bg-background/80 p-1.5 shadow-sm">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={imagePreviewUrl}
-                        alt="Ảnh thời khóa biểu đã chọn"
-                        className="mx-auto max-h-48 w-auto rounded object-contain"
-                      />
-                      {imageBusy && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 backdrop-blur-[2px]">
-                          <Loader2 className="h-7 w-7 animate-spin text-primary" />
-                          <p className="text-xs font-medium text-primary">
-                            Đang phân tích ảnh bằng AI OCR...
-                          </p>
-                        </div>
-                      )}
-                    </div>
+                  <div className="space-y-2.5">
+                    {(showImagePreview || imageBusy) && (
+                      <div className="relative mx-auto max-h-52 overflow-hidden rounded-lg border bg-background/80 p-1.5 shadow-sm">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={imagePreviewUrl}
+                          alt="Ảnh thời khóa biểu đã chọn"
+                          className="mx-auto max-h-48 w-auto rounded object-contain"
+                        />
+                        {imageBusy && (
+                          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 backdrop-blur-[2px]">
+                            <Loader2 className="h-7 w-7 animate-spin text-primary" />
+                            <p className="text-xs font-medium text-primary">
+                              Đang phân tích ảnh bằng AI OCR...
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5 text-xs">
                       <div className="flex min-w-0 items-center gap-2">
                         <ImageIcon className="h-4 w-4 shrink-0 text-primary" />
                         <span className="truncate font-medium">{imageFileName}</span>
@@ -573,6 +671,27 @@ export function ScheduleImportDialog({
                         )}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {imageRows.length > 0 && !imageBusy && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 text-xs"
+                            onClick={() => setShowImagePreview((prev) => !prev)}
+                          >
+                            {showImagePreview ? (
+                              <>
+                                <EyeOff className="h-3.5 w-3.5" />
+                                Ẩn ảnh
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="h-3.5 w-3.5" />
+                                Xem ảnh
+                              </>
+                            )}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           size="sm"
@@ -726,154 +845,226 @@ export function ScheduleImportDialog({
                     </Button>
                   </div>
 
-                  <div className="max-h-[42vh] space-y-2.5 overflow-y-auto pr-1">
-                    {imageRows.map((row, index) => {
-                      const rowError = getRowValidationError(row);
-                      const isConfirmed = Boolean(row.confirmed && !rowError);
-                      return (
-                        <div
-                          key={`${row.courseCode}-${index}`}
-                          className={cn(
-                            'rounded-lg border p-3 space-y-2.5 transition-colors',
-                            rowError
-                              ? 'border-amber-400/70 bg-amber-50/50 dark:bg-amber-950/20'
-                              : isConfirmed
-                                ? 'border-emerald-500/50 bg-emerald-50/40 dark:bg-emerald-950/20'
-                                : 'bg-background'
-                          )}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold text-muted-foreground">
-                                #{index + 1}
-                              </span>
-                              {rowError ? (
-                                <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-300 text-[11px]">
-                                  {rowError}
-                                </Badge>
-                              ) : isConfirmed ? (
-                                <Badge className="bg-emerald-600 text-white text-[11px]">
-                                  Đã xác nhận
-                                </Badge>
-                              ) : (
-                                <Badge variant="secondary" className="text-[11px]">
-                                  Dữ liệu OCR (chưa xác nhận)
-                                </Badge>
-                              )}
-                            </div>
+                  <div className="max-h-[58vh] overflow-auto rounded-lg border bg-background">
+                    <table className="w-full min-w-[1060px] border-collapse text-xs">
+                      <thead className="sticky top-0 z-10 border-b bg-muted/95 text-[11px] font-semibold text-muted-foreground backdrop-blur">
+                        <tr>
+                          <th className="w-10 px-2 py-2 text-center">#</th>
+                          <th className="min-w-[190px] px-2 py-2 text-left">Tên môn học *</th>
+                          <th className="w-[125px] px-2 py-2 text-left">Mã HP</th>
+                          <th className="w-[105px] px-2 py-2 text-left">Phòng</th>
+                          <th className="w-[105px] px-2 py-2 text-left">Thứ *</th>
+                          <th className="w-[295px] px-2 py-2 text-left">Thời gian * &amp; Ca</th>
+                          <th className="w-[160px] px-2 py-2 text-left" title="Tuần theo năm (1–53), tự tính từ ngày bắt đầu/kết thúc hoặc tự điền">
+                            Tuần học (1–53)
+                          </th>
+                          <th className="w-[82px] px-2 py-2 text-center">Thao tác</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {imageRows.map((row, index) => {
+                          const rowError = getRowValidationError(row);
+                          const isConfirmed = Boolean(row.confirmed && !rowError);
+                          const startShort = formatCompactDate(row.startDate);
+                          const endShort = formatCompactDate(row.endDate);
+                          const dateHint =
+                            startShort && endShort
+                              ? `${startShort}–${endShort}`
+                              : startShort || '';
 
-                            <div className="flex items-center gap-1.5">
-                              {!rowError && (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant={isConfirmed ? 'secondary' : 'outline'}
-                                  className="h-7 text-xs"
-                                  onClick={() => updateImageRow(index, 'confirmed', !isConfirmed)}
+                          return (
+                            <tr
+                              key={`${row.courseCode}-${index}`}
+                              className={cn(
+                                'align-middle transition-colors',
+                                rowError
+                                  ? 'bg-amber-50/60 dark:bg-amber-950/20'
+                                  : isConfirmed
+                                    ? 'bg-emerald-50/45 dark:bg-emerald-950/20'
+                                    : 'hover:bg-muted/30'
+                              )}
+                            >
+                              <td className="px-2 py-1.5 text-center">
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <span className="font-semibold tabular-nums text-muted-foreground">
+                                    {index + 1}
+                                  </span>
+                                  {rowError ? (
+                                    <span title={rowError} className="text-amber-600 dark:text-amber-400">
+                                      <AlertCircle className="h-3.5 w-3.5" />
+                                    </span>
+                                  ) : isConfirmed ? (
+                                    <span title="Đã xác nhận" className="text-emerald-600 dark:text-emerald-400">
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </td>
+
+                              <td className="px-1.5 py-1.5">
+                                <input
+                                  value={row.name}
+                                  placeholder="Nhập tên môn học"
+                                  onChange={(e) => updateImageRow(index, 'name', e.target.value)}
+                                  className={cn(
+                                    'h-8 w-full rounded-md border bg-background px-2 text-xs',
+                                    !row.name.trim() && 'border-amber-500 ring-1 ring-amber-500/30'
+                                  )}
+                                />
+                                {rowError && (
+                                  <p className="mt-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                    {rowError}
+                                  </p>
+                                )}
+                              </td>
+
+                              <td className="px-1.5 py-1.5">
+                                <input
+                                  value={row.courseCode}
+                                  placeholder="Mã HP"
+                                  onChange={(e) => updateImageRow(index, 'courseCode', e.target.value)}
+                                  className="h-8 w-full rounded-md border bg-background px-2 text-xs"
+                                />
+                              </td>
+
+                              <td className="px-1.5 py-1.5">
+                                <input
+                                  value={row.room}
+                                  placeholder="Phòng"
+                                  onChange={(e) => updateImageRow(index, 'room', e.target.value)}
+                                  className="h-8 w-full rounded-md border bg-background px-2 text-xs"
+                                />
+                              </td>
+
+                              <td className="px-1.5 py-1.5">
+                                <select
+                                  value={row.dayOfWeek}
+                                  onChange={(e) => updateImageRow(index, 'dayOfWeek', e.target.value)}
+                                  className={cn(
+                                    'h-8 w-full rounded-md border bg-background px-1.5 text-xs',
+                                    row.dayOfWeek < 0 && 'border-amber-500 ring-1 ring-amber-500/30'
+                                  )}
                                 >
-                                  {isConfirmed ? 'Bỏ xác nhận' : 'Xác nhận dòng này'}
-                                </Button>
-                              )}
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-xs text-destructive hover:text-destructive"
-                                onClick={() => removeImageRow(index)}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
-                            </div>
-                          </div>
+                                  {DAY_OF_WEEK_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                            <label className="space-y-1 text-xs sm:col-span-2">
-                              <span className="text-muted-foreground">Tên môn học *</span>
-                              <input
-                                value={row.name}
-                                onChange={(e) => updateImageRow(index, 'name', e.target.value)}
-                                className={cn(
-                                  'h-8 w-full rounded-md border bg-background px-2 text-xs',
-                                  !row.name.trim() && 'border-amber-500 ring-1 ring-amber-500/30'
+                              <td className="px-1.5 py-1.5">
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="time"
+                                    aria-label="Giờ bắt đầu"
+                                    value={row.startTime}
+                                    onChange={(e) => updateImageRow(index, 'startTime', e.target.value)}
+                                    className={cn(
+                                      'h-8 w-[92px] rounded-md border bg-background px-1.5 text-xs tabular-nums',
+                                      !isValidTime24(row.startTime) && 'border-amber-500 ring-1 ring-amber-500/30'
+                                    )}
+                                  />
+                                  <span className="text-muted-foreground">–</span>
+                                  <input
+                                    type="time"
+                                    aria-label="Giờ kết thúc"
+                                    value={row.endTime}
+                                    onChange={(e) => updateImageRow(index, 'endTime', e.target.value)}
+                                    className={cn(
+                                      'h-8 w-[92px] rounded-md border bg-background px-1.5 text-xs tabular-nums',
+                                      !isValidTime24(row.endTime) && 'border-amber-500 ring-1 ring-amber-500/30'
+                                    )}
+                                  />
+                                  <select
+                                    aria-label="Ca học"
+                                    value={row.ca}
+                                    onChange={(e) => updateImageRow(index, 'ca', e.target.value)}
+                                    className={cn(
+                                      'h-8 w-[88px] rounded-md border bg-background px-1 text-[11px] font-medium',
+                                      row.ca > 0 && 'border-primary/40 text-primary'
+                                    )}
+                                  >
+                                    <option value={0}>Tùy chỉnh</option>
+                                    {[1, 2, 3, 4, 5].map((c) => (
+                                      <option key={c} value={c}>
+                                        {c === 5 ? 'Ca 5 (Tối)' : `Ca ${c}`}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </td>
+
+                              <td className="px-1.5 py-1.5">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[11px] text-muted-foreground">T</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={53}
+                                    placeholder="BĐ"
+                                    aria-label="Tuần bắt đầu"
+                                    value={row.firstWeek > 0 ? row.firstWeek : ''}
+                                    onChange={(e) => updateImageRow(index, 'firstWeek', e.target.value)}
+                                    className="h-8 w-[54px] rounded-md border bg-background px-1.5 text-center text-xs tabular-nums"
+                                  />
+                                  <span className="text-muted-foreground">–</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={53}
+                                    placeholder="KT"
+                                    aria-label="Tuần kết thúc"
+                                    value={row.lastWeek > 0 ? row.lastWeek : ''}
+                                    onChange={(e) => updateImageRow(index, 'lastWeek', e.target.value)}
+                                    className="h-8 w-[54px] rounded-md border bg-background px-1.5 text-center text-xs tabular-nums"
+                                  />
+                                </div>
+                                {dateHint ? (
+                                  <p className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">
+                                    {dateHint}
+                                  </p>
+                                ) : (
+                                  <p className="mt-0.5 text-[10px] text-muted-foreground/70">
+                                    Theo học kỳ
+                                  </p>
                                 )}
-                              />
-                            </label>
-                            <label className="space-y-1 text-xs">
-                              <span className="text-muted-foreground">Mã học phần</span>
-                              <input
-                                value={row.courseCode}
-                                onChange={(e) => updateImageRow(index, 'courseCode', e.target.value)}
-                                className="h-8 w-full rounded-md border bg-background px-2 text-xs"
-                              />
-                            </label>
-                            <label className="space-y-1 text-xs">
-                              <span className="text-muted-foreground">Phòng học</span>
-                              <input
-                                value={row.room}
-                                onChange={(e) => updateImageRow(index, 'room', e.target.value)}
-                                className="h-8 w-full rounded-md border bg-background px-2 text-xs"
-                              />
-                            </label>
-                            <label className="space-y-1 text-xs">
-                              <span className="text-muted-foreground">Thứ *</span>
-                              <select
-                                value={row.dayOfWeek}
-                                onChange={(e) => updateImageRow(index, 'dayOfWeek', e.target.value)}
-                                className={cn(
-                                  'h-8 w-full rounded-md border bg-background px-2 text-xs',
-                                  row.dayOfWeek < 0 && 'border-amber-500 ring-1 ring-amber-500/30'
-                                )}
-                              >
-                                {DAY_OF_WEEK_OPTIONS.map((opt) => (
-                                  <option key={opt.value} value={opt.value}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="space-y-1 text-xs">
-                              <span className="text-muted-foreground">Ca học</span>
-                              <select
-                                value={row.ca}
-                                onChange={(e) => updateImageRow(index, 'ca', e.target.value)}
-                                className="h-8 w-full rounded-md border bg-background px-2 text-xs"
-                              >
-                                <option value={0}>Tùy chỉnh</option>
-                                {[1, 2, 3, 4, 5].map((c) => (
-                                  <option key={c} value={c}>
-                                    {c === 5 ? 'Ca 5 (Tối)' : `Ca ${c}`}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="space-y-1 text-xs">
-                              <span className="text-muted-foreground">Giờ bắt đầu *</span>
-                              <input
-                                type="time"
-                                value={row.startTime}
-                                onChange={(e) => updateImageRow(index, 'startTime', e.target.value)}
-                                className={cn(
-                                  'h-8 w-full rounded-md border bg-background px-2 text-xs',
-                                  !isValidTime24(row.startTime) && 'border-amber-500 ring-1 ring-amber-500/30'
-                                )}
-                              />
-                            </label>
-                            <label className="space-y-1 text-xs">
-                              <span className="text-muted-foreground">Giờ kết thúc *</span>
-                              <input
-                                type="time"
-                                value={row.endTime}
-                                onChange={(e) => updateImageRow(index, 'endTime', e.target.value)}
-                                className={cn(
-                                  'h-8 w-full rounded-md border bg-background px-2 text-xs',
-                                  !isValidTime24(row.endTime) && 'border-amber-500 ring-1 ring-amber-500/30'
-                                )}
-                              />
-                            </label>
-                          </div>
-                        </div>
-                      );
-                    })}
+                              </td>
+
+                              <td className="px-1.5 py-1.5">
+                                <div className="flex items-center justify-center gap-1">
+                                  {!rowError && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant={isConfirmed ? 'secondary' : 'outline'}
+                                      title={isConfirmed ? 'Bỏ xác nhận' : 'Xác nhận dòng này'}
+                                      className={cn(
+                                        'h-7 w-7 p-0',
+                                        isConfirmed && 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                      )}
+                                      onClick={() => updateImageRow(index, 'confirmed', !isConfirmed)}
+                                    >
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    title="Xóa dòng"
+                                    className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                                    onClick={() => removeImageRow(index)}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
 
                   <Button

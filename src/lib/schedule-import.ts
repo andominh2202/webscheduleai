@@ -57,3 +57,130 @@ export function deriveCourseCode(courseName: string, rowIndex: number): string {
   const compact = words.join('').toUpperCase().slice(0, 8);
   return compact || `MH${rowIndex + 1}`;
 }
+
+export interface ShiftPeriod {
+  start: string;
+  end: string;
+}
+
+export const DEFAULT_SHIFT_PERIODS: Record<number, ShiftPeriod> = {
+  1: { start: '07:00', end: '09:25' },
+  2: { start: '09:35', end: '12:00' },
+  3: { start: '13:00', end: '15:25' },
+  4: { start: '15:35', end: '18:00' },
+  5: { start: '18:15', end: '21:00' },
+};
+
+function parseMinutes(timeStr?: string | null): number | null {
+  const normalized = normalizeTime24(timeStr);
+  if (!normalized) return null;
+  const [h, m] = normalized.split(':').map(Number);
+  return h * 60 + m;
+}
+
+/**
+ * Infer class shift (Ca 1..5) from start/end time.
+ * Returns 0 when the time range spans multiple shifts or doesn't match any standard shift.
+ */
+export function detectShiftFromTime(
+  startTime?: string | null,
+  endTime?: string | null,
+  periods: Record<number, ShiftPeriod> = DEFAULT_SHIFT_PERIODS
+): number {
+  const startM = parseMinutes(startTime);
+  const endM = parseMinutes(endTime);
+  if (startM === null || endM === null || endM <= startM) return 0;
+
+  // 1. Exact match against configured shift periods
+  for (const ca of [1, 2, 3, 4, 5]) {
+    const p = periods[ca] ?? DEFAULT_SHIFT_PERIODS[ca];
+    const ps = parseMinutes(p.start);
+    const pe = parseMinutes(p.end);
+    if (ps !== null && pe !== null && startM === ps && endM === pe) {
+      return ca;
+    }
+  }
+
+  // 2. Tolerance match (±20 minutes on both boundaries)
+  let bestCa = 0;
+  let bestDiff = Infinity;
+  for (const ca of [1, 2, 3, 4, 5]) {
+    const p = periods[ca] ?? DEFAULT_SHIFT_PERIODS[ca];
+    const ps = parseMinutes(p.start);
+    const pe = parseMinutes(p.end);
+    if (ps === null || pe === null) continue;
+    const ds = Math.abs(startM - ps);
+    const de = Math.abs(endM - pe);
+    if (ds <= 20 && de <= 20 && ds + de < bestDiff) {
+      bestDiff = ds + de;
+      bestCa = ca;
+    }
+  }
+  if (bestCa > 0) return bestCa;
+
+  // 3. Band fallback for partial shifts (e.g., 2-period or 4-period classes within a single shift)
+  if (startM >= 390 && startM < 540 && endM <= 615) return 1; // 06:30–10:15
+  if (startM >= 510 && startM < 690 && endM <= 750) return 2; // 08:30–12:30
+  if (startM >= 750 && startM < 900 && endM <= 960) return 3; // 12:30–16:00
+  if (startM >= 900 && startM < 1050 && endM <= 1110) return 4; // 15:00–18:30
+  if (startM >= 1080 && startM <= 1230 && endM <= 1290) return 5; // 18:00–21:30
+
+  return 0;
+}
+
+export function getShiftShortLabel(ca: number): string {
+  return ca >= 1 && ca <= 5 ? `Ca ${ca}` : '';
+}
+
+/** ISO-8601 week of year (1..53, Monday-based) from YYYY-MM-DD, timezone-independent. */
+export function getWeekOfYearFromIsoDate(isoDate?: string | null): number | null {
+  const parsed = parseDateToIso(isoDate);
+  if (!parsed) return null;
+  const [y, m, d] = parsed.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  const dow = utc.getUTCDay() || 7;
+  // Move to Thursday of the same ISO week to determine the ISO week-year
+  utc.setUTCDate(utc.getUTCDate() + 4 - dow);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  return Math.ceil(((utc.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
+
+function isoDateFromUtc(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getIsoWeekMondayUtc(year: number, week: number): Date {
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const dow = jan4.getUTCDay() || 7;
+  const week1MonMs = jan4.getTime() - (dow - 1) * 86400000;
+  return new Date(week1MonMs + (week - 1) * 7 * 86400000);
+}
+
+/** Convert an ISO week-of-year range (1..53) to Monday..Sunday YYYY-MM-DD dates. */
+export function getDateRangeFromWeekRange(
+  firstWeek: number,
+  lastWeek: number,
+  baseYear = new Date().getFullYear()
+): { startDate: string; endDate: string } | null {
+  if (
+    !Number.isInteger(firstWeek) ||
+    !Number.isInteger(lastWeek) ||
+    firstWeek < 1 ||
+    firstWeek > 53 ||
+    lastWeek < 1 ||
+    lastWeek > 53
+  ) {
+    return null;
+  }
+  const startMon = getIsoWeekMondayUtc(baseYear, firstWeek);
+  const endYear = lastWeek < firstWeek ? baseYear + 1 : baseYear;
+  const endMon = getIsoWeekMondayUtc(endYear, lastWeek);
+  const endSun = new Date(endMon.getTime() + 6 * 86400000);
+  return {
+    startDate: isoDateFromUtc(startMon),
+    endDate: isoDateFromUtc(endSun),
+  };
+}

@@ -7,7 +7,7 @@ import {
   normalizeTime24,
   parseDateToIso,
 } from '@/lib/date-time-validation';
-import { parseOcrDay } from '@/lib/schedule-import';
+import { detectShiftFromTime, getWeekOfYearFromIsoDate, parseOcrDay } from '@/lib/schedule-import';
 import {
   extractJsonArrayFromLlm,
   parseExamOcrRows,
@@ -184,7 +184,6 @@ export async function POST(req: NextRequest) {
         const name = String(item.name || '').trim().slice(0, 150);
         const courseCode = String(item.courseCode || '').trim().slice(0, 80);
         const dayOfWeek = parseOcrDay(item.dayText) ?? -1;
-        const ca = Number(item.ca) || 0;
         const startDate = parseDateToIso(item.startDate) || '';
         const endDate = parseDateToIso(item.endDate) || '';
         const startTime = normalizeTime24(item.startTime) || '';
@@ -192,6 +191,14 @@ export async function POST(req: NextRequest) {
         if (startTime && endTime && !isValidTimeRange(startTime, endTime)) {
           endTime = '';
         }
+        const rawCa = Number(item.ca) || 0;
+        const ca = rawCa >= 1 && rawCa <= 5 ? rawCa : detectShiftFromTime(startTime, endTime);
+        const startWeekFromDate = getWeekOfYearFromIsoDate(startDate) ?? 0;
+        const endWeekFromDate = getWeekOfYearFromIsoDate(endDate) ?? startWeekFromDate;
+        const rawFirstWeek = Number(item.firstWeek) || 0;
+        const rawLastWeek = Number(item.lastWeek) || 0;
+        const firstWeek = startWeekFromDate > 0 ? startWeekFromDate : rawFirstWeek;
+        const lastWeek = endWeekFromDate > 0 ? endWeekFromDate : rawLastWeek;
 
         return {
           name,
@@ -202,8 +209,8 @@ export async function POST(req: NextRequest) {
           room: String(item.room || '').trim().slice(0, 80),
           startDate,
           endDate,
-          firstWeek: Number(item.firstWeek) || 1,
-          lastWeek: Number(item.lastWeek) || 0,
+          firstWeek,
+          lastWeek,
           startTime,
           endTime,
           needsSchedule: dayOfWeek < 0 || (!ca && (!startTime || !endTime)),

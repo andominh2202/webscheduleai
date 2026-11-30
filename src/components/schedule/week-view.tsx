@@ -36,6 +36,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn, formatShortDate, SESSION_STATUS_LABELS } from '@/lib/utils';
+import { detectShiftFromTime, getShiftShortLabel } from '@/lib/schedule-import';
 
 export interface WeekViewSession {
   id: string;
@@ -529,9 +530,10 @@ export function WeekView({
     const isCompleted = props.status === 'completed';
     const palette = getCoursePalette(props.color);
     const statusLabel = props.status ? (SESSION_STATUS_LABELS[props.status] || props.status) : '';
+    const shiftLabel = getShiftShortLabel(detectShiftFromTime(props.startTime, props.endTime));
     const tooltipText = [
       props.courseCode ? `[${props.courseCode}] ${props.courseName || eventInfo.event.title}` : (props.courseName || eventInfo.event.title),
-      `Thời gian: ${props.startTime}–${props.endTime}`,
+      `Thời gian: ${props.startTime}–${props.endTime}${shiftLabel ? ` (${shiftLabel})` : ''}`,
       props.room ? `Phòng: ${props.room}` : props.location ? `Địa điểm: ${props.location}` : '',
       props.instructor ? `GV: ${props.instructor}` : '',
       statusLabel ? `Trạng thái: ${statusLabel}` : '',
@@ -562,6 +564,7 @@ export function WeekView({
               )}
             >
               {props.startTime}–{props.endTime}
+              {shiftLabel ? ` · ${shiftLabel}` : ''}
             </span>
 
             <div className="flex items-center gap-1 shrink-0">
@@ -1043,6 +1046,12 @@ export function WeekView({
                             </span>
                             <span className="text-[11px] font-medium tabular-nums shrink-0">
                               {normalizeTime(session.startTime)}–{normalizeTime(session.endTime)}
+                              {(() => {
+                                const shift = getShiftShortLabel(
+                                  detectShiftFromTime(session.startTime, session.endTime)
+                                );
+                                return shift ? ` · ${shift}` : '';
+                              })()}
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2 mt-1 text-xs opacity-90">

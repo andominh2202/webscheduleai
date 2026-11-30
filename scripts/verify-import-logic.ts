@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {
   deriveCourseCode,
+  detectShiftFromTime,
+  getDateRangeFromWeekRange,
+  getWeekOfYearFromIsoDate,
   makeCourseMatchKey,
   normalizeCourseMatchName,
   parseImportedDate,
@@ -41,6 +44,18 @@ const cases: Array<[string, unknown, unknown]> = [
   ['courseKey: same code & name match', makeCourseMatchKey('1-1-26(N04)', 'Lập trình Web') === makeCourseMatchKey('1-1-26(n04)', 'lập trình web '), true],
   ['deriveCourseCode: initials from name', deriveCourseCode('Lập trình Web', 0), 'LTW'],
   ['deriveCourseCode: includes đ -> d', deriveCourseCode('Đồ án 1', 2), 'DA1'],
+  ['shift: Ca 1 exact', detectShiftFromTime('07:00', '09:25'), 1],
+  ['shift: Ca 2 exact', detectShiftFromTime('09:35', '12:00'), 2],
+  ['shift: Ca 2 band (08:35-12:00)', detectShiftFromTime('08:35', '12:00'), 2],
+  ['shift: Ca 3 exact', detectShiftFromTime('13:00', '15:25'), 3],
+  ['shift: Ca 4 exact', detectShiftFromTime('15:35', '18:00'), 4],
+  ['shift: Ca 5 evening exact', detectShiftFromTime('18:15', '21:00'), 5],
+  ['shift: multi-shift returns 0', detectShiftFromTime('07:00', '12:00'), 0],
+  ['weekOfYear: 2026-01-01 is W1', getWeekOfYearFromIsoDate('2026-01-01'), 1],
+  ['weekOfYear: 2026-11-30 is W49', getWeekOfYearFromIsoDate('2026-11-30'), 49],
+  ['weekOfYear: 2026-12-31 is W53', getWeekOfYearFromIsoDate('2026-12-31'), 53],
+  ['dateRangeFromWeek: W49-W50 2026', JSON.stringify(getDateRangeFromWeekRange(49, 50, 2026)), JSON.stringify({ startDate: '2026-11-30', endDate: '2026-12-13' })],
+  ['dateRangeFromWeek: cross-year W52-W2', JSON.stringify(getDateRangeFromWeekRange(52, 2, 2026)), JSON.stringify({ startDate: '2026-12-21', endDate: '2027-01-17' })],
 ];
 
 for (const [name, actual, expected] of cases) {
