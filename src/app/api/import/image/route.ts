@@ -7,7 +7,12 @@ import {
   normalizeTime24,
   parseDateToIso,
 } from '@/lib/date-time-validation';
-import { detectShiftFromTime, getWeekOfYearFromIsoDate, parseOcrDay } from '@/lib/schedule-import';
+import {
+  detectShiftFromTime,
+  getWeekOfYearFromIsoDate,
+  mergeOcrScheduleRows,
+  parseOcrDay,
+} from '@/lib/schedule-import';
 import {
   extractJsonArrayFromLlm,
   parseExamOcrRows,
@@ -47,16 +52,44 @@ export async function POST(req: NextRequest) {
     }
 
     const data = await req.formData();
-    const file = data.get('file');
+    const rawFiles = [...data.getAll('files'), ...data.getAll('file')].filter(
+      (entry): entry is File => entry instanceof File
+    );
     const rawMode = String(data.get('mode') || 'schedule').trim().toLowerCase();
     const mode: OcrMode = rawMode === 'exam' ? 'exam' : 'schedule';
 
-    if (!(file instanceof File) || !file.type.startsWith('image/') || file.size > 5 * 1024 * 1024) {
-      return NextResponse.json({ error: 'Chọn ảnh PNG/JPEG/WebP dưới 5 MB.' }, { status: 400 });
+    if (rawFiles.length === 0) {
+      return NextResponse.json({ error: 'Chọn ít nhất 1 ảnh PNG/JPEG/WebP dưới 5 MB.' }, { status: 400 });
+    }
+    if (rawFiles.length > 6) {
+      return NextResponse.json({ error: 'Tối đa 6 ảnh mỗi lần quét OCR.' }, { status: 400 });
     }
 
-    const bytes = Buffer.from(await file.arrayBuffer());
-    const prompt = mode === 'exam' ? EXAM_PROMPT : SCHEDULE_PROMPT;
+    let totalSize = 0;
+    for (const f of rawFiles) {
+      if (!f.type.startsWith('image/') || f.size > 5 * 1024 * 1024) {
+        return NextResponse.json({ error: 'Mỗi ảnh phải là PNG/JPEG/WebP và nhỏ hơn 5 MB.' }, { status: 400 });
+      }
+      totalSize += f.size;
+    }
+    if (totalSize > 20 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Tổng dung lượng các ảnh vượt quá 20 MB.' }, { status: 400 });
+    }
+
+    const encodedImages = await Promise.all(
+      rawFiles.map(async (f) => {
+        const bytes = Buffer.from(await f.arrayBuffer());
+        return {
+          type: 'image_url' as const,
+          image_url: { url: `data:${f.type};base64,${bytes.toString('base64')}` },
+        };
+      })
+    );
+    const multiImageInstruction =
+      mode === 'schedule' && rawFiles.length > 1
+        ? ` Người dùng gửi ${rawFiles.length} ảnh cùng lúc (ví dụ: 1 ảnh lưới TKB tuần có Thứ/Giờ/Phòng và 1 ảnh bảng danh sách học phần có Từ ngày/Đến ngày/Tuần học/Tín chỉ). Hãy đối chiếu theo Mã học phần và Tên môn học để GỘP đầy đủ thông tin từ tất cả các ảnh vào cùng từng buổi học (đủ Thứ, Ca/Giờ, Phòng, Từ ngày, Đến ngày, Tuần học). Không tạo dòng riêng chỉ có ngày nếu môn đó đã có lịch ở ảnh khác.`
+        : '';
+    const prompt = (mode === 'exam' ? EXAM_PROMPT : SCHEDULE_PROMPT) + multiImageInstruction;
     const model = process.env.OPENROUTER_MODEL?.trim();
     if (!model || !model.endsWith(':free')) {
       return NextResponse.json(
@@ -75,10 +108,7 @@ export async function POST(req: NextRequest) {
               type: 'text',
               text: prompt + ' Không giải thích, không suy luận thành lời. Xuất ngay JSON array ngắn gọn hợp lệ.',
             },
-            {
-              type: 'image_url',
-              image_url: { url: `data:${file.type};base64,${bytes.toString('base64')}` },
-            },
+            ...encodedImages,
           ],
         },
       ],
@@ -177,8 +207,8 @@ export async function POST(req: NextRequest) {
     }
 
     // mode === 'schedule'
-    const rows = (parsed as Array<Record<string, unknown>>)
-      .slice(0, 80)
+    const rawRows = (parsed as Array<Record<string, unknown>>)
+      .slice(0, 120)
       .filter((item) => Boolean(item) && typeof item === 'object')
       .map((item) => {
         const name = String(item.name || '').trim().slice(0, 150);
@@ -217,6 +247,8 @@ export async function POST(req: NextRequest) {
         };
       })
       .filter((r) => r.name || r.courseCode);
+
+    const rows = rawFiles.length > 1 ? mergeOcrScheduleRows(rawRows) : rawRows;
 
     if (rows.length === 0) {
       return NextResponse.json(

@@ -5,6 +5,7 @@ import {
   getDateRangeFromWeekRange,
   getWeekOfYearFromIsoDate,
   makeCourseMatchKey,
+  mergeOcrScheduleRows,
   normalizeCourseMatchName,
   parseImportedDate,
   parseImportedDay,
@@ -61,4 +62,56 @@ const cases: Array<[string, unknown, unknown]> = [
 for (const [name, actual, expected] of cases) {
   assert.equal(actual, expected, name);
 }
-console.log(`PASS ${cases.length} timetable import tests`);
+
+// Multi-image OCR merge tests (weekly grid + date/week list)
+const merged = mergeOcrScheduleRows([
+  {
+    name: 'Tiếng Anh chuyên ngành',
+    courseCode: '1-1-26(N27)',
+    credits: 0,
+    dayOfWeek: 1,
+    ca: 4,
+    room: 'ORA-01403',
+    startDate: '',
+    endDate: '',
+    firstWeek: 0,
+    lastWeek: 0,
+    startTime: '15:35',
+    endTime: '18:00',
+  },
+  {
+    name: 'Tiếng Anh chuyên ngành',
+    courseCode: '1-1-26(N27.BT1)',
+    credits: 0,
+    dayOfWeek: 4,
+    ca: 2,
+    room: 'ORA-01403',
+    startDate: '',
+    endDate: '',
+    firstWeek: 0,
+    lastWeek: 0,
+    startTime: '09:35',
+    endTime: '12:00',
+  },
+  {
+    name: 'Tiếng Anh chuyên ngành',
+    courseCode: '1-1-26(N27)',
+    credits: 3,
+    dayOfWeek: -1,
+    ca: 0,
+    room: '',
+    startDate: '2026-08-17',
+    endDate: '2026-12-06',
+    firstWeek: 34,
+    lastWeek: 49,
+    startTime: '',
+    endTime: '',
+  },
+]);
+assert.equal(merged.length, 2, 'mergeOcrScheduleRows drops matched date-only row');
+assert.equal(merged[0].startDate, '2026-08-17', 'mergeOcrScheduleRows enriches primary slot startDate');
+assert.equal(merged[0].lastWeek, 49, 'mergeOcrScheduleRows enriches primary slot lastWeek');
+assert.equal(merged[1].startDate, '2026-08-17', 'mergeOcrScheduleRows enriches lab slot (.BT1) startDate');
+assert.equal(merged[1].credits, 3, 'mergeOcrScheduleRows enriches credits');
+
+console.log(`PASS ${cases.length + 5} timetable import tests`);

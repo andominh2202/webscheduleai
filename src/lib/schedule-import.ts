@@ -184,3 +184,119 @@ export function getDateRangeFromWeekRange(
     endDate: isoDateFromUtc(endSun),
   };
 }
+
+export interface MergeableOcrRow {
+  name: string;
+  courseCode: string;
+  credits: number;
+  dayOfWeek: number;
+  ca: number;
+  room: string;
+  startDate: string;
+  endDate: string;
+  firstWeek: number;
+  lastWeek: number;
+  startTime: string;
+  endTime: string;
+  needsSchedule?: boolean;
+}
+
+function normalizeCodeForMerge(code: string): string {
+  return code.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+function ocrRowsReferToSameCourse(a: MergeableOcrRow, b: MergeableOcrRow): boolean {
+  const codeA = normalizeCodeForMerge(a.courseCode);
+  const codeB = normalizeCodeForMerge(b.courseCode);
+  const nameA = normalizeCourseMatchName(a.name);
+  const nameB = normalizeCourseMatchName(b.name);
+
+  if (codeA && codeB) {
+    if (codeA === codeB) return true;
+    // Match lab/section suffix such as 1-1-26(N27.BT1) with parent 1-1-26(N27) when names match
+    const baseA = codeA.replace(/\.[^.)]+(\)?)$/, '$1');
+    const baseB = codeB.replace(/\.[^.)]+(\)?)$/, '$1');
+    if (baseA === baseB && (!nameA || !nameB || nameA === nameB)) return true;
+  }
+
+  return Boolean(nameA && nameB && nameA === nameB);
+}
+
+function hasScheduleSlot(row: MergeableOcrRow): boolean {
+  return row.dayOfWeek >= 0 || row.ca > 0 || Boolean(row.startTime && row.endTime);
+}
+
+function enrichTargetRow(target: MergeableOcrRow, source: MergeableOcrRow): MergeableOcrRow {
+  const startDate = target.startDate || source.startDate;
+  const endDate = target.endDate || source.endDate;
+  const firstWeek = target.firstWeek > 0 ? target.firstWeek : source.firstWeek;
+  const lastWeek = target.lastWeek > 0 ? target.lastWeek : source.lastWeek;
+  const startTime = target.startTime || source.startTime;
+  const endTime = target.endTime || source.endTime;
+  const ca =
+    target.ca >= 1 && target.ca <= 5
+      ? target.ca
+      : source.ca >= 1 && source.ca <= 5
+        ? source.ca
+        : detectShiftFromTime(startTime, endTime);
+
+  return {
+    ...target,
+    name: target.name || source.name,
+    courseCode: target.courseCode || source.courseCode,
+    credits: target.credits > 0 ? target.credits : source.credits,
+    room: target.room || source.room,
+    startDate,
+    endDate,
+    firstWeek,
+    lastWeek,
+    startTime,
+    endTime,
+    ca,
+    needsSchedule: target.dayOfWeek < 0 || (!ca && (!startTime || !endTime)),
+  };
+}
+
+/**
+ * Merge rows extracted across multiple OCR images (e.g., weekly grid + course registration date list).
+ * Copies missing date/week/credit metadata into matching scheduled rows and deduplicates identical slots.
+ */
+export function mergeOcrScheduleRows<T extends MergeableOcrRow>(rows: T[]): T[] {
+  const scheduled: T[] = [];
+  const metadataOnly: T[] = [];
+
+  for (const row of rows) {
+    if (hasScheduleSlot(row)) {
+      const existingIdx = scheduled.findIndex(
+        (item) =>
+          ocrRowsReferToSameCourse(item, row) &&
+          item.dayOfWeek === row.dayOfWeek &&
+          item.startTime === row.startTime &&
+          item.endTime === row.endTime
+      );
+      if (existingIdx >= 0) {
+        scheduled[existingIdx] = enrichTargetRow(scheduled[existingIdx], row) as T;
+      } else {
+        scheduled.push({ ...row });
+      }
+    } else {
+      metadataOnly.push({ ...row });
+    }
+  }
+
+  const unmatchedMeta: T[] = [];
+  for (const meta of metadataOnly) {
+    let matched = false;
+    for (let i = 0; i < scheduled.length; i++) {
+      if (ocrRowsReferToSameCourse(scheduled[i], meta)) {
+        scheduled[i] = enrichTargetRow(scheduled[i], meta) as T;
+        matched = true;
+      }
+    }
+    if (!matched) {
+      unmatchedMeta.push(meta);
+    }
+  }
+
+  return [...scheduled, ...unmatchedMeta];
+}

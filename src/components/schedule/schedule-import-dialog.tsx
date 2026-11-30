@@ -11,11 +11,13 @@ import {
   FileSpreadsheet,
   Image as ImageIcon,
   Loader2,
+  Plus,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import {
   Dialog,
@@ -51,6 +53,14 @@ export interface ClassPeriod {
   start: string;
   end: string;
 }
+
+interface SelectedOcrImage {
+  id: string;
+  file: File;
+  previewUrl: string;
+}
+
+const MAX_OCR_IMAGES = 6;
 
 export interface RecognizedImageRow {
   name: string;
@@ -156,56 +166,94 @@ export function ScheduleImportDialog({
 
   const [imageRows, setImageRows] = useState<RecognizedImageRow[]>([]);
   const [imageBusy, setImageBusy] = useState(false);
-  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
-  const [imageFileName, setImageFileName] = useState<string>('');
-  const [imageFileSize, setImageFileSize] = useState<number>(0);
+  const [selectedImages, setSelectedImages] = useState<SelectedOcrImage[]>([]);
   const [ocrError, setOcrError] = useState<string>('');
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [periodEditorOpen, setPeriodEditorOpen] = useState(false);
   const [showImagePreview, setShowImagePreview] = useState(true);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedImagesRef = useRef<SelectedOcrImage[]>([]);
 
-  const clearImageSelection = useCallback(() => {
-    setImagePreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    setImageFileName('');
-    setImageFileSize(0);
-    setImageRows([]);
-    setOcrError('');
-    setImportResult('');
-    if (imageInputRef.current) imageInputRef.current.value = '';
-  }, []);
+  useEffect(() => {
+    selectedImagesRef.current = selectedImages;
+  }, [selectedImages]);
 
   useEffect(() => {
     return () => {
-      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+      for (const img of selectedImagesRef.current) {
+        URL.revokeObjectURL(img.previewUrl);
+      }
     };
-  }, [imagePreviewUrl]);
+  }, []);
 
-  const handleImageRecognize = useCallback(
-    async (file: File) => {
+  const clearImageSelection = useCallback(() => {
+    setSelectedImages((prev) => {
+      for (const img of prev) URL.revokeObjectURL(img.previewUrl);
+      return [];
+    });
+    setImageRows([]);
+    setOcrError('');
+    setImportResult('');
+    setShowImagePreview(true);
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  }, []);
+
+  const removeSelectedImage = useCallback((id: string) => {
+    setSelectedImages((prev) => {
+      const target = prev.find((img) => img.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((img) => img.id !== id);
+    });
+  }, []);
+
+  const addSelectedImages = useCallback((incoming: File[]) => {
+    if (incoming.length === 0) return;
+    const validFiles: File[] = [];
+    for (const file of incoming) {
       if (!file.type.startsWith('image/')) {
-        const msg = 'Định dạng không hợp lệ. Vui lòng chọn hoặc dán tệp ảnh (PNG, JPEG, WebP).';
-        setOcrError(msg);
-        toast.error(msg);
-        return;
+        toast.error(`"${file.name || 'Tệp'}" không phải định dạng ảnh (PNG, JPEG, WebP).`);
+        continue;
       }
       if (file.size > 5 * 1024 * 1024) {
-        const msg = 'Ảnh vượt quá 5 MB. Hãy nén hoặc chọn ảnh dung lượng nhỏ hơn.';
-        setOcrError(msg);
-        toast.error(msg);
+        toast.error(`"${file.name || 'Ảnh'}" vượt quá 5 MB.`);
+        continue;
+      }
+      validFiles.push(file);
+    }
+    if (validFiles.length === 0) return;
+
+    setSelectedImages((prev) => {
+      const remainingSlots = Math.max(0, MAX_OCR_IMAGES - prev.length);
+      if (remainingSlots === 0) {
+        toast.warning(`Tối đa ${MAX_OCR_IMAGES} ảnh mỗi lần quét OCR.`);
+        return prev;
+      }
+      const accepted = validFiles.slice(0, remainingSlots);
+      if (validFiles.length > remainingSlots) {
+        toast.warning(`Chỉ thêm được tối đa ${MAX_OCR_IMAGES} ảnh mỗi lần quét.`);
+      }
+      const added: SelectedOcrImage[] = accepted.map((file, idx) => ({
+        id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      }));
+      return [...prev, ...added];
+    });
+    setOcrError('');
+    setImportResult('');
+    setShowImagePreview(true);
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  }, []);
+
+  const handleImageRecognize = useCallback(
+    async (filesToScan?: File[]) => {
+      const files = filesToScan ?? selectedImagesRef.current.map((img) => img.file);
+      if (files.length === 0) {
+        toast.error('Vui lòng chọn hoặc dán ít nhất 1 ảnh thời khóa biểu.');
         return;
       }
 
-      setImagePreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(file);
-      });
-      setImageFileName(file.name || 'anh-dan-tu-clipboard.png');
-      setImageFileSize(file.size);
       setImageBusy(true);
       setOcrError('');
       setImportResult('');
@@ -214,7 +262,9 @@ export function ScheduleImportDialog({
 
       try {
         const formData = new FormData();
-        formData.append('file', file);
+        for (const file of files) {
+          formData.append('files', file);
+        }
         formData.append('mode', 'schedule');
         const res = await fetch('/api/import/image', { method: 'POST', body: formData });
         const data = await res.json().catch(() => null);
@@ -310,20 +360,24 @@ export function ScheduleImportDialog({
       if (imageBusy) return;
       const items = event.clipboardData?.items;
       if (!items) return;
+      const pastedFiles: File[] = [];
       for (const item of Array.from(items)) {
         if (item.type.startsWith('image/')) {
           const pastedFile = item.getAsFile();
-          if (pastedFile) {
-            event.preventDefault();
-            void handleImageRecognize(pastedFile);
-            return;
-          }
+          if (pastedFile) pastedFiles.push(pastedFile);
         }
+      }
+      if (pastedFiles.length > 0) {
+        event.preventDefault();
+        addSelectedImages(pastedFiles);
+        toast.info(
+          `Đã thêm ${pastedFiles.length} ảnh từ clipboard. Bạn có thể dán thêm ảnh khác hoặc nhấn "Quét AI OCR".`
+        );
       }
     };
     window.addEventListener('paste', handleWindowPaste);
     return () => window.removeEventListener('paste', handleWindowPaste);
-  }, [open, importModalTab, imageBusy, handleImageRecognize]);
+  }, [open, importModalTab, imageBusy, addSelectedImages]);
 
   const updateImageRow = (index: number, key: string, value: string | boolean) => {
     setImageRows((previous) =>
@@ -523,9 +577,9 @@ export function ScheduleImportDialog({
     if (importBusy) return 'saving';
     if (imageBusy) return 'processing';
     if (imageRows.length > 0) return 'review';
-    if (imagePreviewUrl) return 'preview';
+    if (selectedImages.length > 0) return 'preview';
     return 'upload';
-  }, [importBusy, imageBusy, imageRows.length, imagePreviewUrl]);
+  }, [importBusy, imageBusy, imageRows.length, selectedImages.length]);
 
   const invalidCount = useMemo(
     () => imageRows.filter((r) => Boolean(getRowValidationError(r))).length,
@@ -616,8 +670,8 @@ export function ScheduleImportDialog({
                   event.preventDefault();
                   setIsDraggingImage(false);
                   if (imageBusy) return;
-                  const dropped = event.dataTransfer.files?.[0];
-                  if (dropped) void handleImageRecognize(dropped);
+                  const droppedFiles = Array.from(event.dataTransfer.files || []);
+                  if (droppedFiles.length > 0) addSelectedImages(droppedFiles);
                 }}
                 className={cn(
                   'relative rounded-xl border-2 border-dashed p-4 transition-all duration-200',
@@ -629,31 +683,68 @@ export function ScheduleImportDialog({
                 <input
                   ref={imageInputRef}
                   type="file"
+                  multiple
                   accept="image/png,image/jpeg,image/webp"
-                  aria-label="Chọn ảnh thời khóa biểu"
+                  aria-label="Chọn một hoặc nhiều ảnh thời khóa biểu"
                   className="hidden"
                   disabled={imageBusy}
                   onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (file) void handleImageRecognize(file);
+                    const picked = Array.from(event.target.files || []);
+                    if (picked.length > 0) addSelectedImages(picked);
                   }}
                 />
 
-                {imagePreviewUrl ? (
+                {selectedImages.length > 0 ? (
                   <div className="space-y-2.5">
                     {(showImagePreview || imageBusy) && (
-                      <div className="relative mx-auto max-h-52 overflow-hidden rounded-lg border bg-background/80 p-1.5 shadow-sm">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={imagePreviewUrl}
-                          alt="Ảnh thời khóa biểu đã chọn"
-                          className="mx-auto max-h-48 w-auto rounded object-contain"
-                        />
+                      <div className="relative rounded-lg border bg-background/80 p-2 shadow-sm">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                          {selectedImages.map((img, idx) => (
+                            <div
+                              key={img.id}
+                              className="group relative overflow-hidden rounded-md border bg-muted/20 p-1"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={img.previewUrl}
+                                alt={`Ảnh TKB #${idx + 1}`}
+                                className="h-28 w-full rounded object-contain bg-background"
+                              />
+                              <span className="absolute left-1.5 top-1.5 rounded bg-background/90 px-1.5 py-0.5 text-[10px] font-semibold shadow-sm">
+                                #{idx + 1}
+                              </span>
+                              {!imageBusy && (
+                                <button
+                                  type="button"
+                                  aria-label={`Xóa ảnh ${idx + 1}`}
+                                  onClick={() => removeSelectedImage(img.id)}
+                                  className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-destructive text-destructive-foreground shadow-sm opacity-90 hover:opacity-100"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              )}
+                              <p className="mt-1 truncate px-0.5 text-[10px] text-muted-foreground">
+                                {img.file.name || `anh-${idx + 1}.png`} ({Math.round(img.file.size / 1024)} KB)
+                              </p>
+                            </div>
+                          ))}
+                          {selectedImages.length < MAX_OCR_IMAGES && !imageBusy && (
+                            <button
+                              type="button"
+                              onClick={() => imageInputRef.current?.click()}
+                              className="flex h-[138px] flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-muted-foreground/40 text-xs text-muted-foreground transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary"
+                            >
+                              <Plus className="h-5 w-5" />
+                              <span className="font-medium">Thêm ảnh</span>
+                              <span className="text-[10px]">hoặc Ctrl + V</span>
+                            </button>
+                          )}
+                        </div>
                         {imageBusy && (
-                          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 backdrop-blur-[2px]">
+                          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-background/85 backdrop-blur-[2px]">
                             <Loader2 className="h-7 w-7 animate-spin text-primary" />
                             <p className="text-xs font-medium text-primary">
-                              Đang phân tích ảnh bằng AI OCR...
+                              Đang phân tích &amp; gộp {selectedImages.length} ảnh bằng AI OCR...
                             </p>
                           </div>
                         )}
@@ -663,14 +754,14 @@ export function ScheduleImportDialog({
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5 text-xs">
                       <div className="flex min-w-0 items-center gap-2">
                         <ImageIcon className="h-4 w-4 shrink-0 text-primary" />
-                        <span className="truncate font-medium">{imageFileName}</span>
-                        {imageFileSize > 0 && (
-                          <span className="shrink-0 text-muted-foreground">
-                            ({(imageFileSize / 1024).toFixed(0)} KB)
-                          </span>
-                        )}
+                        <span className="truncate font-medium">
+                          Đã chọn {selectedImages.length}/{MAX_OCR_IMAGES} ảnh
+                        </span>
+                        <span className="hidden sm:inline text-muted-foreground">
+                          (Tổng {Math.round(selectedImages.reduce((sum, i) => sum + i.file.size, 0) / 1024)} KB — có thể Ctrl+V thêm ảnh ngày/tuần học)
+                        </span>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         {imageRows.length > 0 && !imageBusy && (
                           <Button
                             type="button"
@@ -687,20 +778,35 @@ export function ScheduleImportDialog({
                             ) : (
                               <>
                                 <Eye className="h-3.5 w-3.5" />
-                                Xem ảnh
+                                Xem ảnh ({selectedImages.length})
                               </>
                             )}
+                          </Button>
+                        )}
+                        {selectedImages.length < MAX_OCR_IMAGES && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 text-xs"
+                            disabled={imageBusy}
+                            onClick={() => imageInputRef.current?.click()}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Thêm ảnh
                           </Button>
                         )}
                         <Button
                           type="button"
                           size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
+                          className="h-7 gap-1 text-xs"
                           disabled={imageBusy}
-                          onClick={() => imageInputRef.current?.click()}
+                          onClick={() => void handleImageRecognize()}
                         >
-                          Đổi ảnh
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {imageRows.length > 0
+                            ? `Quét lại (${selectedImages.length} ảnh)`
+                            : `Quét AI OCR (${selectedImages.length} ảnh)`}
                         </Button>
                         <Button
                           type="button"
@@ -711,7 +817,7 @@ export function ScheduleImportDialog({
                           onClick={clearImageSelection}
                         >
                           <Trash2 className="mr-1 h-3.5 w-3.5" />
-                          Xóa ảnh
+                          Xóa tất cả
                         </Button>
                       </div>
                     </div>
@@ -723,14 +829,14 @@ export function ScheduleImportDialog({
                     </div>
                     <div className="space-y-1">
                       <p className="text-sm font-semibold">
-                        Kéo thả ảnh thời khóa biểu vào đây
+                        Kéo thả 1 hoặc nhiều ảnh thời khóa biểu vào đây
                       </p>
                       <p className="text-xs text-muted-foreground">
                         Hoặc nhấn{' '}
                         <kbd className="rounded border bg-background px-1.5 py-0.5 text-[11px] font-semibold">
                           Ctrl + V
                         </kbd>{' '}
-                        để dán trực tiếp từ clipboard (PNG, JPEG, WebP &lt; 5 MB)
+                        nhiều lần để dán lần lượt (VD: 1 ảnh lưới TKB + 1 ảnh ngày/tuần học, tối đa {MAX_OCR_IMAGES} ảnh)
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2">

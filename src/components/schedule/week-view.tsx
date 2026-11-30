@@ -172,6 +172,14 @@ export function getCoursePalette(color?: string | null): CourseColorPalette {
   return palette;
 }
 
+const SHIFT_START_HOURS: Record<number, string> = {
+  7: 'Ca 1',
+  9: 'Ca 2',
+  13: 'Ca 3',
+  15: 'Ca 4',
+  18: 'Ca 5',
+};
+
 const PERIOD_HOURS: Record<number, { label: string; time?: string }> = {
   6: { label: 'Sớm', time: '06:00' },
   7: { label: 'Tiết 1–2', time: '07:00' },
@@ -678,10 +686,19 @@ export function WeekView({
       if (m === 0) {
         const displayTime =
           h === 18 && hasEveningSession ? '18:15' : `${String(h).padStart(2, '0')}:00`;
+        const shiftHint =
+          h === 18 && !hasEveningSession ? undefined : SHIFT_START_HOURS[h];
         return (
-          <span className="inline-block pr-1.5 text-[10px] sm:text-[11px] font-medium text-muted-foreground tabular-nums whitespace-nowrap">
-            {displayTime}
-          </span>
+          <div className="flex flex-col items-end pr-1.5 leading-tight whitespace-nowrap">
+            <span className="text-[10px] sm:text-[11px] font-medium text-muted-foreground tabular-nums">
+              {displayTime}
+            </span>
+            {shiftHint && (
+              <span className="text-[9px] font-semibold text-primary/80">
+                {shiftHint}
+              </span>
+            )}
+          </div>
         );
       }
       return '';
