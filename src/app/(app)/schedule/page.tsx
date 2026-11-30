@@ -2,14 +2,12 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { format, getISOWeek } from 'date-fns';
+import { format } from 'date-fns';
 import {
-  AlertTriangle,
   CalendarDays,
   CalendarPlus,
   CalendarRange,
   ChevronDown,
-  ClipboardPaste,
   Download,
   FileSpreadsheet,
   Filter,
@@ -19,7 +17,6 @@ import {
   List,
   Printer,
   RefreshCw,
-  Trash2,
   Upload,
 } from 'lucide-react';
 import {
@@ -48,14 +45,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/components/ui/toast';
 import { dedupeRequest, getCached, invalidateCache, setCached } from '@/lib/client-cache';
-import {
-  formatIsoToVnDate,
-  isValidDateRange,
-  isValidIsoDate,
-  isValidTime24,
-  isValidTimeRange,
-  parseDateToIso,
-} from '@/lib/date-time-validation';
+import { isValidTime24, isValidTimeRange } from '@/lib/date-time-validation';
 import { cn, SESSION_STATUS_LABELS } from '@/lib/utils';
 import { WeekViewSkeleton, type WeekViewSession } from '@/components/schedule/week-view';
 import { ScheduleImportDialog } from '@/components/schedule/schedule-import-dialog';
@@ -102,22 +92,6 @@ interface ScheduleOverviewResponse {
   sessions?: ScheduleSession[];
 }
 
-interface RecognizedImageRow {
-  name: string;
-  courseCode: string;
-  credits: number;
-  dayOfWeek: number;
-  ca: number;
-  room: string;
-  startDate: string;
-  endDate: string;
-  firstWeek: number;
-  lastWeek: number;
-  startTime: string;
-  endTime: string;
-  needsSchedule?: boolean;
-}
-
 const DEFAULT_CLASS_PERIODS: Record<number, ClassPeriod> = {
   1: { start: '07:00', end: '09:25' },
   2: { start: '09:35', end: '12:00' },
@@ -125,25 +99,6 @@ const DEFAULT_CLASS_PERIODS: Record<number, ClassPeriod> = {
   4: { start: '15:35', end: '18:00' },
 };
 const CLASS_PERIODS_STORAGE_KEY = 'webschedule-class-periods-v1';
-
-const DAY_OF_WEEK_OPTIONS: Array<{ value: number; label: string }> = [
-  { value: -1, label: '-- Chọn thứ --' },
-  { value: 1, label: 'Thứ 2' },
-  { value: 2, label: 'Thứ 3' },
-  { value: 3, label: 'Thứ 4' },
-  { value: 4, label: 'Thứ 5' },
-  { value: 5, label: 'Thứ 6' },
-  { value: 6, label: 'Thứ 7' },
-  { value: 0, label: 'Chủ nhật' },
-];
-
-function applyPeriod<T extends { ca: number; startTime: string; endTime: string }>(
-  row: T,
-  periods: Record<number, ClassPeriod>
-): T {
-  const period = periods[row.ca];
-  return period ? { ...row, startTime: period.start, endTime: period.end } : row;
-}
 
 function exportWeekScheduleToPng(sessions: ScheduleSession[], startDate?: Date) {
   const canvas = document.createElement('canvas');
@@ -244,57 +199,6 @@ function exportWeekScheduleToPng(sessions: ScheduleSession[], startDate?: Date) 
   link.click();
 }
 
-function VietnameseDateInput({
-  value,
-  onChange,
-  invalid,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  invalid?: boolean;
-}) {
-  const [draft, setDraft] = useState(() => formatIsoToVnDate(value));
-  useEffect(() => {
-    setDraft(formatIsoToVnDate(value));
-  }, [value]);
-
-  const commit = () => {
-    const trimmed = draft.trim();
-    if (!trimmed) {
-      onChange('');
-      setDraft('');
-      return;
-    }
-    const iso = parseDateToIso(trimmed);
-    if (!iso) {
-      setDraft(formatIsoToVnDate(value));
-      toast.error('Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.');
-      return;
-    }
-    onChange(iso);
-    setDraft(formatIsoToVnDate(iso));
-  };
-
-  return (
-    <input
-      type="text"
-      inputMode="numeric"
-      placeholder="dd/MM/yyyy"
-      aria-label="Ngày (dd/MM/yyyy)"
-      className={cn(
-        'mt-1 w-full rounded-md border bg-background p-2 text-sm',
-        invalid && 'border-amber-500 focus-visible:ring-amber-500'
-      )}
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-      }}
-    />
-  );
-}
-
 export default function SchedulePage() {
   const [activeTab, setActiveTab] = useState<ScheduleTab>('week');
   const [visitedTabs, setVisitedTabs] = useState<Record<ScheduleTab, boolean>>({
@@ -319,20 +223,9 @@ export default function SchedulePage() {
   const [makeupOpen, setMakeupOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [importModalTab, setImportModalTab] = useState<'ocr' | 'excel' | 'manual'>('ocr');
-  const [importBusy, setImportBusy] = useState(false);
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importResult, setImportResult] = useState<string>('');
-  const [imageRows, setImageRows] = useState<RecognizedImageRow[]>([]);
-  const [imageBusy, setImageBusy] = useState(false);
-  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
-  const [imageFileName, setImageFileName] = useState<string>('');
-  const [isDraggingImage, setIsDraggingImage] = useState(false);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [classPeriods, setClassPeriods] = useState<Record<number, ClassPeriod>>(
     DEFAULT_CLASS_PERIODS
   );
-  const [periodEditorOpen, setPeriodEditorOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -383,8 +276,6 @@ export default function SchedulePage() {
       return;
     }
     window.localStorage.setItem(CLASS_PERIODS_STORAGE_KEY, JSON.stringify(classPeriods));
-    setImageRows((previous) => previous.map((row) => applyPeriod(row, classPeriods)));
-    setPeriodEditorOpen(false);
     toast.success('Đã lưu giờ học theo ca trên thiết bị này.');
   };
 
@@ -561,277 +452,6 @@ export default function SchedulePage() {
     },
     [handleRefresh]
   );
-
-  const clearImageSelection = useCallback(() => {
-    setImagePreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    setImageFileName('');
-    setImageRows([]);
-    if (imageInputRef.current) imageInputRef.current.value = '';
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-    };
-  }, [imagePreviewUrl]);
-
-  const handleImageRecognize = useCallback(
-    async (file: File) => {
-      if (!file.type.startsWith('image/')) {
-        toast.error('Vui lòng chọn hoặc dán tệp ảnh (PNG, JPEG, WebP).');
-        return;
-      }
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error('Ảnh vượt quá 5 MB. Hãy chọn ảnh dung lượng nhỏ hơn.');
-        return;
-      }
-      setImagePreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(file);
-      });
-      setImageFileName(file.name || 'anh-dan-tu-clipboard.png');
-      setImageBusy(true);
-      setImageRows([]);
-      try {
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('mode', 'schedule');
-        const res = await fetch('/api/import/image', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Không thể đọc ảnh');
-        const nextRows: RecognizedImageRow[] = (data.rows || []).map(
-          (row: RecognizedImageRow) => {
-            const withPeriod = applyPeriod(row, classPeriods);
-            const hasValidRange =
-              isValidIsoDate(withPeriod.startDate) &&
-              isValidIsoDate(withPeriod.endDate) &&
-              isValidDateRange(withPeriod.startDate, withPeriod.endDate);
-            const startWeek = isValidIsoDate(withPeriod.startDate)
-              ? getISOWeek(new Date(withPeriod.startDate + 'T12:00:00'))
-              : 1;
-            const endWeek = hasValidRange
-              ? getISOWeek(new Date(withPeriod.endDate + 'T12:00:00'))
-              : startWeek;
-            return {
-              ...withPeriod,
-              firstWeek:
-                withPeriod.lastWeek > 0 && withPeriod.firstWeek > 0
-                  ? withPeriod.firstWeek
-                  : startWeek,
-              lastWeek:
-                withPeriod.lastWeek > 0 ? withPeriod.lastWeek : endWeek,
-            };
-          }
-        );
-        setImageRows(nextRows);
-        const missingCount = nextRows.filter(
-          (r) => r.dayOfWeek < 0 || !isValidTime24(r.startTime) || !isValidTime24(r.endTime)
-        ).length;
-        if (missingCount > 0) {
-          toast.warning(
-            `Đã nhận diện ${nextRows.length} học phần, trong đó ${missingCount} dòng thiếu Thứ hoặc Giờ học. Hãy bổ sung bên dưới trước khi lưu.`
-          );
-        } else {
-          toast.success(
-            `Đã nhận diện ${nextRows.length} học phần. Hãy kiểm tra trước khi lưu.`
-          );
-        }
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : 'Nhận diện ảnh thất bại');
-      } finally {
-        setImageBusy(false);
-      }
-    },
-    [classPeriods]
-  );
-
-  useEffect(() => {
-    if (!importOpen) return;
-    const handleWindowPaste = (event: ClipboardEvent) => {
-      if (imageBusy) return;
-      const items = event.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith('image/')) {
-          const pastedFile = item.getAsFile();
-          if (pastedFile) {
-            event.preventDefault();
-            void handleImageRecognize(pastedFile);
-            return;
-          }
-        }
-      }
-    };
-    window.addEventListener('paste', handleWindowPaste);
-    return () => window.removeEventListener('paste', handleWindowPaste);
-  }, [importOpen, imageBusy, handleImageRecognize]);
-
-  const updateImageRow = (index: number, key: string, value: string) => {
-    setImageRows((previous) =>
-      previous.map((row, i) => {
-        if (i !== index) return row;
-        if (key === 'ca') {
-          const next = applyPeriod({ ...row, ca: Number(value) }, classPeriods);
-          return {
-            ...next,
-            needsSchedule:
-              next.dayOfWeek < 0 ||
-              !isValidTime24(next.startTime) ||
-              !isValidTime24(next.endTime),
-          };
-        }
-        const updated = {
-          ...row,
-          [key]: ['credits', 'dayOfWeek', 'firstWeek', 'lastWeek'].includes(key)
-            ? Number(value)
-            : value,
-        };
-        if (
-          (key === 'startDate' || key === 'endDate' || ((key === 'dayOfWeek' || key === 'ca') && updated.lastWeek <= 0)) &&
-          isValidIsoDate(updated.startDate) &&
-          isValidIsoDate(updated.endDate) &&
-          isValidDateRange(updated.startDate, updated.endDate)
-        ) {
-          const startWeek = getISOWeek(new Date(updated.startDate + 'T12:00:00'));
-          const endWeek = getISOWeek(new Date(updated.endDate + 'T12:00:00'));
-          updated.firstWeek = startWeek;
-          updated.lastWeek = Math.max(startWeek, endWeek);
-        }
-        return {
-          ...updated,
-          needsSchedule:
-            updated.dayOfWeek < 0 ||
-            !isValidTime24(updated.startTime) ||
-            !isValidTime24(updated.endTime),
-        };
-      })
-    );
-  };
-
-  const getRowValidationError = (row: RecognizedImageRow): string | null => {
-    if (!row.name.trim()) return 'Thiếu tên môn học';
-    if (!row.courseCode.trim()) return 'Thiếu mã học phần';
-    if (!Number.isInteger(row.dayOfWeek) || row.dayOfWeek < 0 || row.dayOfWeek > 6) {
-      return 'Chưa chọn Thứ học';
-    }
-    if (!isValidTime24(row.startTime) || !isValidTime24(row.endTime)) {
-      return 'Giờ học phải đúng định dạng HH:mm';
-    }
-    if (!isValidTimeRange(row.startTime, row.endTime)) {
-      return 'Giờ kết thúc phải sau giờ bắt đầu';
-    }
-    if (!isValidIsoDate(row.startDate) || !isValidIsoDate(row.endDate)) {
-      return 'Ngày bắt đầu / kết thúc phải đúng dd/MM/yyyy';
-    }
-    if (!isValidDateRange(row.startDate, row.endDate)) {
-      return 'Ngày kết thúc phải sau hoặc bằng ngày bắt đầu';
-    }
-    return null;
-  };
-
-  const saveImageRows = async () => {
-    if (!imageRows.length) return;
-    for (let i = 0; i < imageRows.length; i++) {
-      const err = getRowValidationError(imageRows[i]);
-      if (err) {
-        toast.error(`Học phần ${i + 1}: ${err}.`);
-        return;
-      }
-    }
-    const headers = [
-      'Tên môn học',
-      'Mã học phần',
-      'Số tín chỉ',
-      'Thứ',
-      'Giờ bắt đầu',
-      'Giờ kết thúc',
-      'Phòng học',
-      'Từ ngày',
-      'Đến ngày',
-    ];
-    const csvEscape = (value: unknown) =>
-      '"' + String(value ?? '').replace(/"/g, '""') + '"';
-    const lines = [headers.map(csvEscape).join(',')];
-    for (const row of imageRows) {
-      const base = new Date(row.startDate + 'T12:00:00');
-      const baseWeek = getISOWeek(base);
-      const startOffset = row.firstWeek > 0 ? row.firstWeek - baseWeek : 0;
-      const start = new Date(base);
-      start.setDate(start.getDate() + startOffset * 7);
-      const end = new Date(base);
-      const endOffset =
-        row.lastWeek > 0 ? Math.max(startOffset, row.lastWeek - baseWeek) : startOffset;
-      end.setDate(end.getDate() + endOffset * 7 + 6);
-      const iso = (date: Date) => format(date, 'yyyy-MM-dd');
-      const endIso = row.lastWeek > 0 ? (iso(end) < row.endDate ? iso(end) : row.endDate) : row.endDate;
-      lines.push(
-        [
-          row.name,
-          row.courseCode,
-          row.credits,
-          row.dayOfWeek,
-          row.startTime,
-          row.endTime,
-          row.room,
-          iso(start),
-          endIso,
-        ]
-          .map(csvEscape)
-          .join(',')
-      );
-    }
-    const csvFile = new File([lines.join('\n')], 'lich-tu-anh.csv', {
-      type: 'text/csv',
-    });
-    setImportFile(csvFile);
-    setImportBusy(true);
-    try {
-      const formData = new FormData();
-      formData.append('file', csvFile);
-      const res = await fetch('/api/import', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Không thể lưu');
-      setImportResult(
-        `Đã lưu ${data.createdCourses} môn, ${data.createdSchedules} lịch. ${(data.warnings || []).join('; ')}`
-      );
-      toast.success('Đã lưu thời khóa biểu từ ảnh');
-      clearImageSelection();
-      handleRefresh();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Không thể lưu lịch');
-    } finally {
-      setImportBusy(false);
-    }
-  };
-
-  const handleImport = async () => {
-    if (!importFile) return;
-    setImportBusy(true);
-    setImportResult('');
-    try {
-      const formData = new FormData();
-      formData.append('file', importFile);
-      const res = await fetch('/api/import', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Không thể nhập lịch');
-      const message = `Đã nhập ${data.createdCourses} môn, ${data.createdSchedules} lịch, ${data.createdSessions} buổi học.`;
-      setImportResult(
-        message +
-          (data.warnings?.length
-            ? ` Cảnh báo: ${data.warnings.slice(0, 5).join('; ')}`
-            : '')
-      );
-      toast.success(message);
-      handleRefresh();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Nhập lịch thất bại');
-    } finally {
-      setImportBusy(false);
-    }
-  };
 
   const isRefreshing = loadingSessions || loadingListSessions;
 

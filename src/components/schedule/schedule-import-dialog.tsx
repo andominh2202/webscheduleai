@@ -85,14 +85,15 @@ const WORKFLOW_STEPS: Array<{ id: OcrWorkflowStep; label: string }> = [
 
 function applyPeriod(
   row: RecognizedImageRow,
-  periods: Record<number, ClassPeriod>
+  periods: Record<number, ClassPeriod>,
+  overwrite = false
 ): RecognizedImageRow {
   const period = periods[row.ca];
   if (!period) return row;
   return {
     ...row,
-    startTime: row.startTime || period.start,
-    endTime: row.endTime || period.end,
+    startTime: overwrite ? period.start : row.startTime || period.start,
+    endTime: overwrite ? period.end : row.endTime || period.end,
   };
 }
 
@@ -150,6 +151,7 @@ export function ScheduleImportDialog({
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [periodEditorOpen, setPeriodEditorOpen] = useState(false);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
 
   const clearImageSelection = useCallback(() => {
     setImagePreviewUrl((prev) => {
@@ -201,8 +203,8 @@ export function ScheduleImportDialog({
         formData.append('file', file);
         formData.append('mode', 'schedule');
         const res = await fetch('/api/import/image', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Không thể đọc ảnh thời khóa biểu.');
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(data?.error || 'Không thể đọc ảnh thời khóa biểu.');
 
         const nextRows: RecognizedImageRow[] = (data.rows || []).map(
           (row: RecognizedImageRow) => {
@@ -288,7 +290,7 @@ export function ScheduleImportDialog({
           return { ...row, confirmed: Boolean(value) };
         }
         if (key === 'ca') {
-          const next = applyPeriod({ ...row, ca: Number(value) }, classPeriods);
+          const next = applyPeriod({ ...row, ca: Number(value) }, classPeriods, true);
           return {
             ...next,
             confirmed: false,
@@ -369,10 +371,20 @@ export function ScheduleImportDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Không thể lưu lịch từ ảnh');
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || 'Không thể lưu lịch từ ảnh');
 
-      toast.success(`Đã lưu ${data.createdCourses || imageRows.length} học phần vào thời khóa biểu.`);
+      const warnings: string[] = Array.isArray(data?.warnings) ? data.warnings : [];
+      if ((data?.createdSchedules ?? 0) === 0 && warnings.length > 0) {
+        toast.warning(warnings[0]);
+      } else {
+        toast.success(
+          `Đã lưu ${data?.createdCourses ?? 0} môn học, ${data?.createdSchedules ?? 0} lịch (${data?.createdSessions ?? 0} buổi học).`
+        );
+        if (warnings.length > 0) {
+          toast.warning(warnings[0]);
+        }
+      }
       clearImageSelection();
       onOpenChange(false);
       await onImported();
@@ -391,13 +403,16 @@ export function ScheduleImportDialog({
       const formData = new FormData();
       formData.append('file', importFile);
       const res = await fetch('/api/import', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Nhập tệp thất bại');
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || 'Nhập tệp thất bại');
+      const warnings: string[] = Array.isArray(data?.warnings) ? data.warnings : [];
       setImportResult(
-        `Đã nhập thành công ${data.createdCourses ?? 0} học phần và ${data.createdSessions ?? 0} buổi học.`
+        `Đã nhập ${data?.createdCourses ?? 0} môn học, ${data?.createdSchedules ?? 0} lịch (${data?.createdSessions ?? 0} buổi học).` +
+          (warnings.length > 0 ? `\nLưu ý: ${warnings.slice(0, 5).join('; ')}` : '')
       );
       toast.success('Đã nhập thời khóa biểu từ tệp!');
       setImportFile(null);
+      if (excelInputRef.current) excelInputRef.current.value = '';
       await onImported();
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Nhập tệp thất bại';
@@ -892,6 +907,7 @@ export function ScheduleImportDialog({
                 </p>
               </div>
               <input
+                ref={excelInputRef}
                 type="file"
                 accept=".xlsx,.xls,.csv"
                 aria-label="Chọn tệp Excel hoặc CSV"

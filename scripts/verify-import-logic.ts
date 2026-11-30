@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { parseImportedDay, parseImportedDate, parseImportedTime, parseOcrDay } from '../src/lib/schedule-import';
+import {
+  deriveCourseCode,
+  makeCourseMatchKey,
+  normalizeCourseMatchName,
+  parseImportedDate,
+  parseImportedDay,
+  parseImportedTime,
+  parseOcrDay,
+} from '../src/lib/schedule-import';
 
 const cases: Array<[string, unknown, unknown]> = [
   ['ocr: Monday', parseOcrDay('Thứ 2'), 1],
@@ -8,6 +16,7 @@ const cases: Array<[string, unknown, unknown]> = [
   ['ocr: Sunday', parseOcrDay('CN'), 0],
   ['ocr: reject numeric', parseOcrDay('3'), null],
   ['import: numeric internal index', parseImportedDay('3'), 3],
+  ['import: Sunday numeric', parseImportedDay(0), 0],
   ['import: weekday text', parseImportedDay('Thứ 3'), 2],
   ['import: reject numeric 7', parseImportedDay('7'), null],
   ['import: Sunday', parseImportedDay('CN'), 0],
@@ -27,6 +36,11 @@ const cases: Array<[string, unknown, unknown]> = [
   ['time: last minute', parseImportedTime('23:59'), '23:59'],
   ['time: invalid hour', parseImportedTime('24:00'), null],
   ['time: invalid minute', parseImportedTime('12:70'), null],
+  ['courseKey: normalized diacritics', normalizeCourseMatchName('Đồ án tốt nghiệp '), 'do an tot nghiep'],
+  ['courseKey: same code different name stay separate', makeCourseMatchKey('1-1-26(N04)', 'Lập trình Web') !== makeCourseMatchKey('1-1-26(N04)', 'Phân tích thiết kế yêu cầu'), true],
+  ['courseKey: same code & name match', makeCourseMatchKey('1-1-26(N04)', 'Lập trình Web') === makeCourseMatchKey('1-1-26(n04)', 'lập trình web '), true],
+  ['deriveCourseCode: initials from name', deriveCourseCode('Lập trình Web', 0), 'LTW'],
+  ['deriveCourseCode: includes đ -> d', deriveCourseCode('Đồ án 1', 2), 'DA1'],
 ];
 
 for (const [name, actual, expected] of cases) {

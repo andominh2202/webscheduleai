@@ -27,3 +27,33 @@ export function parseImportedDate(value: unknown): string | null {
 export function parseImportedTime(value: unknown): string | null {
   return normalizeTime24(value);
 }
+
+/** Normalize course name for matching so cohorts sharing a tag don't collapse distinct courses. */
+export function normalizeCourseMatchName(value: string): string {
+  return value
+    .trim()
+    .replace(/[đĐ]/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** Build deduplication key pairing courseCode and normalized course name. */
+export function makeCourseMatchKey(courseCode: string, courseName: string): string {
+  return `${courseCode.trim().toLowerCase()}::${normalizeCourseMatchName(courseName)}`;
+}
+
+/** Generate a fallback course code from course name when OCR did not extract one. */
+export function deriveCourseCode(courseName: string, rowIndex: number): string {
+  const words = normalizeCourseMatchName(courseName).split(' ').filter(Boolean);
+  const initials = words
+    .slice(0, 6)
+    .map((word) => (word.length <= 2 && /^\d+$/.test(word) ? word : word[0]))
+    .join('')
+    .toUpperCase();
+  if (initials.length >= 2) return initials;
+  const compact = words.join('').toUpperCase().slice(0, 8);
+  return compact || `MH${rowIndex + 1}`;
+}

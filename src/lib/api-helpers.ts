@@ -263,12 +263,12 @@ export function timeOverlaps(
   return s1 < e2 && s2 < e1;
 }
 
-function weekTypesOverlap(type1: string, type2: string): boolean {
+export function weekTypesOverlap(type1: string, type2: string): boolean {
   if (type1 === 'all' || type2 === 'all') return true;
   return type1 === type2;
 }
 
-function dateRangesOverlap(s1: Date, e1: Date, s2: Date, e2: Date): boolean {
+export function dateRangesOverlap(s1: Date, e1: Date, s2: Date, e2: Date): boolean {
   return s1.getTime() <= e2.getTime() && s2.getTime() <= e1.getTime();
 }
 
