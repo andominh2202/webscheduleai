@@ -547,7 +547,7 @@ export function WeekView({
         title={tooltipText}
         style={isCancelled ? undefined : palette.cssVars}
         className={cn(
-          'group h-full w-full rounded-lg border border-l-[4px] px-2 py-1.5 overflow-hidden flex flex-col justify-between leading-tight select-none transition-all duration-150 cursor-pointer',
+          'group h-full w-full rounded-lg border border-l-[4px] px-1.5 py-1 overflow-hidden flex flex-col justify-between leading-tight select-none transition-all duration-150 cursor-pointer',
           isCancelled
             ? 'bg-slate-100/95 border-slate-300 border-l-rose-500 text-slate-600 dark:bg-slate-900/90 dark:border-slate-700 dark:border-l-rose-500 dark:text-slate-400'
             : 'bg-[var(--c-bg)] hover:bg-[var(--c-bg-hover)] border-[var(--c-border)] border-l-[var(--c-accent)] text-[var(--c-text)] dark:bg-[var(--c-dark-bg)] dark:hover:bg-[var(--c-dark-bg-hover)] dark:border-[var(--c-dark-border)] dark:text-[var(--c-dark-text)] shadow-sm hover:shadow-md hover:-translate-y-[1px]',
@@ -555,19 +555,30 @@ export function WeekView({
           props.isSelected && 'ring-2 ring-primary ring-offset-1 ring-offset-background shadow-md z-30'
         )}
       >
-        <div className="space-y-1 min-w-0">
-          <div className="flex items-center justify-between gap-1 text-[10px] font-medium tabular-nums">
+        <div className="space-y-0.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-[9.5px] sm:text-[10px] font-medium tabular-nums">
             <span
               className={cn(
-                'truncate font-semibold',
+                'font-semibold tracking-tight whitespace-nowrap',
                 !isCancelled && 'text-[var(--c-sub)] dark:text-[var(--c-dark-sub)]'
               )}
             >
-              {props.startTime}–{props.endTime}
-              {shiftLabel ? ` · ${shiftLabel}` : ''}
+              {props.startTime}-{props.endTime}
             </span>
 
             <div className="flex items-center gap-1 shrink-0">
+              {shiftLabel && (
+                <span
+                  className={cn(
+                    'rounded px-1 py-[1px] text-[9px] font-bold leading-none whitespace-nowrap',
+                    isCancelled
+                      ? 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                      : 'bg-[var(--c-badge)] dark:bg-[var(--c-dark-badge)] text-[var(--c-text)] dark:text-[var(--c-dark-text)]'
+                  )}
+                >
+                  {shiftLabel}
+                </span>
+              )}
               {props.isOverlapping && !isCancelled && (
                 <span
                   className="rounded bg-amber-500/20 text-amber-800 dark:bg-amber-500/25 dark:text-amber-200 px-1 py-0.5 text-[9px] font-semibold"
