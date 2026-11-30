@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { THEME_MODE_STORAGE_KEY } from '@/lib/timezone';
 import { Button } from '@/components/ui/button';
 import { BrandLogo } from '@/components/ui/brand-logo';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -227,7 +228,14 @@ export const Sidebar = memo(function Sidebar({
             const themeBtn = (
               <button
                 type="button"
-                onClick={() => setTheme(isDark ? 'light' : 'dark')}
+                onClick={() => {
+                  try {
+                    window.localStorage.setItem(THEME_MODE_STORAGE_KEY, 'manual');
+                  } catch {
+                    // ignore storage errors
+                  }
+                  setTheme(isDark ? 'light' : 'dark');
+                }}
                 aria-label={isDark ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
                 className={cn(
                   'flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium text-muted-foreground hover:bg-accent/80 hover:text-foreground transition-colors w-full',

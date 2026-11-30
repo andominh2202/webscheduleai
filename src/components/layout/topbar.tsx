@@ -11,6 +11,7 @@ import {
   Calendar,
   ChevronRight,
   ClipboardList,
+  Clock,
   FileText,
   LayoutDashboard,
   Loader2,
@@ -51,8 +52,43 @@ import {
 } from '@/components/ui/popover';
 import { toast } from '@/components/ui/toast';
 import { cn, formatShortDate } from '@/lib/utils';
+import { formatVnClock, THEME_MODE_STORAGE_KEY } from '@/lib/timezone';
 import { getCached, setCached, invalidateCache } from '@/lib/client-cache';
 import { MobileMenuButton } from './sidebar';
+
+function VnLiveClock() {
+  const [clock, setClock] = useState<ReturnType<typeof formatVnClock> | null>(null);
+
+  useEffect(() => {
+    const update = () => setClock(formatVnClock(new Date()));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  if (!clock) return null;
+
+  return (
+    <div
+      className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 h-9 text-xs tabular-nums select-none shrink-0"
+      title={`Giờ Việt Nam (UTC+7): ${clock.weekday}, ${clock.date} ${clock.time} — Tự động sáng 06:00–18:00, tối 18:00–06:00`}
+      aria-label={`Giờ Việt Nam ${clock.time}, ${clock.weekday} ngày ${clock.date}`}
+    >
+      <Clock
+        className={cn(
+          'w-3.5 h-3.5 shrink-0',
+          clock.isNight ? 'text-indigo-400' : 'text-amber-500'
+        )}
+      />
+      <span className="font-semibold text-foreground sm:hidden">{clock.shortTime}</span>
+      <span className="hidden sm:inline font-semibold text-foreground">{clock.time}</span>
+      <span className="hidden md:inline text-muted-foreground/60">·</span>
+      <span className="hidden md:inline text-muted-foreground">
+        {clock.weekday}, {clock.date}
+      </span>
+    </div>
+  );
+}
 
 interface Semester {
   id: string;
@@ -640,6 +676,9 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
           </Select>
         )}
 
+        {/* Vietnam live date & time */}
+        <VnLiveClock />
+
         {/* Quick add */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -683,7 +722,14 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
           variant="ghost"
           size="icon"
           className="h-9 w-9 text-muted-foreground hover:text-foreground"
-          onClick={() => setTheme(isDark ? 'light' : 'dark')}
+          onClick={() => {
+            try {
+              window.localStorage.setItem(THEME_MODE_STORAGE_KEY, 'manual');
+            } catch {
+              // ignore storage errors
+            }
+            setTheme(isDark ? 'light' : 'dark');
+          }}
           aria-label={isDark ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
         >
           {isDark ? (

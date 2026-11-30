@@ -9,6 +9,7 @@ import {
   Calendar,
   CalendarRange,
   CheckCircle2,
+  Clock,
   Copy,
   DatabaseBackup,
   Download,
@@ -32,6 +33,11 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn, formatShortDate } from '@/lib/utils';
+import {
+  getAutoThemeForVnTime,
+  THEME_MODE_EVENT,
+  THEME_MODE_STORAGE_KEY,
+} from '@/lib/timezone';
 import { invalidateCache } from '@/lib/client-cache';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -73,6 +79,15 @@ export default function SettingsPage() {
   const { data: session } = useSession();
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = React.useState(false);
+  const [autoThemeEnabled, setAutoThemeEnabled] = React.useState(true);
+
+  React.useEffect(() => {
+    try {
+      setAutoThemeEnabled(window.localStorage.getItem(THEME_MODE_STORAGE_KEY) !== 'manual');
+    } catch {
+      setAutoThemeEnabled(true);
+    }
+  }, []);
 
   const [semesters, setSemesters] = React.useState<SemesterItem[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -572,20 +587,25 @@ Script.complete();`
                 Giao diện hiển thị
               </CardTitle>
               <CardDescription>
-                Tùy chỉnh chế độ sáng, tối hoặc tự động đồng bộ theo thiết bị.
+                Tùy chỉnh chế độ sáng, tối, theo hệ thống hoặc tự động theo giờ Việt Nam (06:00–18:00 Sáng, 18:00–06:00 Tối).
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {(
                   [
+                    { id: 'auto', label: 'Tự động theo giờ', icon: Clock },
                     { id: 'light', label: 'Chế độ Sáng', icon: Sun },
                     { id: 'dark', label: 'Chế độ Tối', icon: Moon },
                     { id: 'system', label: 'Theo hệ thống', icon: Monitor },
                   ] as const
                 ).map((mode) => {
                   const Icon = mode.icon;
-                  const active = mounted && theme === mode.id;
+                  const active =
+                    mounted &&
+                    (mode.id === 'auto'
+                      ? autoThemeEnabled
+                      : !autoThemeEnabled && theme === mode.id);
                   return (
                     <Button
                       key={mode.id}
@@ -593,7 +613,26 @@ Script.complete();`
                       variant={active ? 'default' : 'outline'}
                       aria-pressed={active}
                       className="gap-2 h-11"
-                      onClick={() => setTheme(mode.id)}
+                      onClick={() => {
+                        if (mode.id === 'auto') {
+                          try {
+                            window.localStorage.setItem(THEME_MODE_STORAGE_KEY, 'auto');
+                          } catch {
+                            // ignore
+                          }
+                          setAutoThemeEnabled(true);
+                          setTheme(getAutoThemeForVnTime());
+                          window.dispatchEvent(new Event(THEME_MODE_EVENT));
+                        } else {
+                          try {
+                            window.localStorage.setItem(THEME_MODE_STORAGE_KEY, 'manual');
+                          } catch {
+                            // ignore
+                          }
+                          setAutoThemeEnabled(false);
+                          setTheme(mode.id);
+                        }
+                      }}
                     >
                       <Icon className="h-4 w-4" />
                       {mode.label}

@@ -95,3 +95,49 @@ export function getVnNowHHMM(now: Date = new Date()): string {
   return `${h}:${m}`;
 }
 
+export const THEME_MODE_STORAGE_KEY = 'webschedule-theme-mode';
+export const THEME_MODE_EVENT = 'webschedule-theme-mode-change';
+
+const VN_SHORT_WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'] as const;
+
+/** Lấy giờ (0–23) hiện tại theo múi giờ Việt Nam (UTC+7). */
+export function getVnHour(now: Date = new Date()): number {
+  const vnTime = new Date(now.getTime() + VN_OFFSET_MS);
+  return vnTime.getUTCHours();
+}
+
+/**
+ * Tự động chọn giao diện theo giờ Việt Nam:
+ * - 06:00–17:59: chế độ sáng (light)
+ * - 18:00–05:59: chế độ tối (dark)
+ */
+export function getAutoThemeForVnTime(now: Date = new Date()): 'light' | 'dark' {
+  const hour = getVnHour(now);
+  return hour >= 18 || hour < 6 ? 'dark' : 'light';
+}
+
+/** Định dạng ngày & giờ hiện tại theo múi giờ Việt Nam (UTC+7) để hiển thị đồng hồ. */
+export function formatVnClock(now: Date = new Date()): {
+  time: string;
+  shortTime: string;
+  weekday: string;
+  date: string;
+  isNight: boolean;
+} {
+  const vnTime = new Date(now.getTime() + VN_OFFSET_MS);
+  const h = vnTime.getUTCHours();
+  const hh = String(h).padStart(2, '0');
+  const mm = String(vnTime.getUTCMinutes()).padStart(2, '0');
+  const ss = String(vnTime.getUTCSeconds()).padStart(2, '0');
+  const dd = String(vnTime.getUTCDate()).padStart(2, '0');
+  const mo = String(vnTime.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = vnTime.getUTCFullYear();
+  return {
+    time: `${hh}:${mm}:${ss}`,
+    shortTime: `${hh}:${mm}`,
+    weekday: VN_SHORT_WEEKDAYS[vnTime.getUTCDay()],
+    date: `${dd}/${mo}/${yyyy}`,
+    isNight: h >= 18 || h < 6,
+  };
+}
+
