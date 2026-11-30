@@ -139,6 +139,12 @@ export default function LoginPage() {
       toast.error(USERNAME_INVALID_MSG);
       return;
     }
+    if (!regEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail.trim())) {
+      const msg = 'Vui lòng nhập email hợp lệ.';
+      setRegError(msg);
+      toast.error(msg);
+      return;
+    }
     if (regPassword.length < 6) {
       const msg = 'Mật khẩu phải có ít nhất 6 ký tự.';
       setRegError(msg);
@@ -378,7 +384,9 @@ export default function LoginPage() {
                         </div>
                       )}
                       <div className="space-y-1.5">
-                        <Label htmlFor="reg-name">Họ và tên</Label>
+                        <Label htmlFor="reg-name">
+                          Họ và tên <span className="text-destructive">*</span>
+                        </Label>
                         <Input
                           id="reg-name"
                           autoComplete="name"
@@ -412,12 +420,14 @@ export default function LoginPage() {
                         </p>
                       </div>
                       <div className="space-y-1.5">
-                        <Label htmlFor="reg-email">Email</Label>
+                        <Label htmlFor="reg-email">
+                          Email <span className="text-destructive">*</span>
+                        </Label>
                         <Input
                           id="reg-email"
                           type="email"
                           autoComplete="email"
-                          placeholder="VD: sinhvien@truong.edu.vn"
+                          placeholder="VD: example@gmail.com"
                           value={regEmail}
                           onChange={(e) => {
                             setRegEmail(e.target.value);
@@ -427,7 +437,9 @@ export default function LoginPage() {
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <Label htmlFor="reg-password">Mật khẩu</Label>
+                        <Label htmlFor="reg-password">
+                          Mật khẩu <span className="text-destructive">*</span>
+                        </Label>
                         <div className="relative">
                           <Input
                             id="reg-password"
@@ -454,7 +466,9 @@ export default function LoginPage() {
                         </div>
                       </div>
                       <div className="space-y-1.5">
-                        <Label htmlFor="reg-confirm">Nhập lại mật khẩu</Label>
+                        <Label htmlFor="reg-confirm">
+                          Nhập lại mật khẩu <span className="text-destructive">*</span>
+                        </Label>
                         <Input
                           id="reg-confirm"
                           type={showRegPassword ? 'text' : 'password'}
