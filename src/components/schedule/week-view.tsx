@@ -32,11 +32,19 @@ import {
   Rows3,
   FilterX,
   Upload,
+  SlidersHorizontal,
+  RotateCcw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn, formatShortDate, SESSION_STATUS_LABELS } from '@/lib/utils';
-import { detectShiftFromTime, getShiftShortLabel } from '@/lib/schedule-import';
+import {
+  DEFAULT_SHIFT_PERIODS,
+  detectShiftFromTime,
+  getShiftShortLabel,
+  type ShiftPeriod,
+} from '@/lib/schedule-import';
 
 export interface WeekViewSession {
   id: string;
@@ -63,6 +71,10 @@ export interface WeekViewProps {
   active?: boolean;
   selectedSessionId?: string | null;
   hasActiveFilter?: boolean;
+  classPeriods?: Record<number, ShiftPeriod>;
+  onUpdateClassPeriod?: (ca: number, field: keyof ShiftPeriod, value: string) => void;
+  onSaveClassPeriods?: () => void;
+  onResetClassPeriods?: () => void;
   onClearFilter?: () => void;
   onOpenMakeup?: () => void;
   onOpenImport?: () => void;
@@ -172,22 +184,14 @@ export function getCoursePalette(color?: string | null): CourseColorPalette {
   return palette;
 }
 
-const SHIFT_BY_HOUR: Record<number, string> = {
-  7: 'Ca 1',
-  8: 'Ca 1',
-  9: 'Ca 2',
-  10: 'Ca 2',
-  11: 'Ca 2',
-  12: 'Trưa',
-  13: 'Ca 3',
-  14: 'Ca 3',
-  15: 'Ca 4',
-  16: 'Ca 4',
-  17: 'Ca 4',
-  18: 'Ca 5',
-  19: 'Ca 5',
-  20: 'Ca 5',
-};
+function parseTimeToMinutes(timeStr?: string | null, fallbackMinutes = 420): number {
+  if (!timeStr) return fallbackMinutes;
+  const [hStr, mStr] = timeStr.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return fallbackMinutes;
+  return h * 60 + m;
+}
 
 const PERIOD_HOURS: Record<number, { label: string; time?: string }> = {
   6: { label: 'Sớm', time: '06:00' },
@@ -266,6 +270,10 @@ export function WeekView({
   active = true,
   selectedSessionId = null,
   hasActiveFilter = false,
+  classPeriods,
+  onUpdateClassPeriod,
+  onSaveClassPeriods,
+  onResetClassPeriods,
   onClearFilter,
   onOpenMakeup,
   onOpenImport,
@@ -282,10 +290,37 @@ export function WeekView({
   const [axisMode, setAxisMode] = useState<'hour' | 'period'>('hour');
   const [compact, setCompact] = useState(true);
   const [mobileMode, setMobileMode] = useState<'agenda' | 'grid'>('grid');
+  const [shiftEditorOpen, setShiftEditorOpen] = useState(false);
+  const [railGeometry, setRailGeometry] = useState<{ top: number; height: number }>({
+    top: 44,
+    height: 0,
+  });
   const [nowInfo, setNowInfo] = useState<{ todayKey: string; hhmm: string } | null>(null);
+
+  const effectivePeriods = useMemo<Record<number, ShiftPeriod>>(
+    () => ({
+      ...DEFAULT_SHIFT_PERIODS,
+      ...(classPeriods ?? {}),
+    }),
+    [classPeriods]
+  );
 
   const lastEmittedRangeRef = useRef<string>('');
   const latestRangeRef = useRef<{ start: Date; end: Date; key: string } | null>(null);
+
+  const measureShiftRail = useCallback(() => {
+    const el = gridContainerRef.current;
+    if (!el) return;
+    const slotsEl = el.querySelector('.fc-timegrid-slots') as HTMLElement | null;
+    if (!slotsEl) return;
+    const containerRect = el.getBoundingClientRect();
+    const slotsRect = slotsEl.getBoundingClientRect();
+    const top = Math.max(0, Math.round(slotsRect.top - containerRect.top));
+    const height = Math.max(0, Math.round(slotsRect.height));
+    setRailGeometry((prev) =>
+      prev.top === top && prev.height === height ? prev : { top, height }
+    );
+  }, []);
 
   // Live current-time clock (updates once a minute, client-only to avoid hydration mismatch)
   useEffect(() => {
@@ -304,6 +339,7 @@ export function WeekView({
   useEffect(() => {
     if (active && calendarRef.current) {
       calendarRef.current.getApi().updateSize();
+      requestAnimationFrame(measureShiftRail);
       if (
         latestRangeRef.current &&
         lastEmittedRangeRef.current !== latestRangeRef.current.key
@@ -312,7 +348,7 @@ export function WeekView({
         onDateRangeChange?.(latestRangeRef.current.start, latestRangeRef.current.end);
       }
     }
-  }, [active, onDateRangeChange]);
+  }, [active, onDateRangeChange, measureShiftRail]);
 
   useEffect(() => {
     const el = gridContainerRef.current;
@@ -322,6 +358,7 @@ export function WeekView({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         calendarRef.current?.getApi().updateSize();
+        measureShiftRail();
       });
     });
     observer.observe(el);
@@ -329,25 +366,81 @@ export function WeekView({
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [compact]);
+  }, [compact, measureShiftRail]);
 
-  const { slotMinTime, slotMaxTime, hasEveningSession } = useMemo(() => {
-    let hasEarly = false;
-    let hasEvening = false;
-    let hasAfter21 = false;
-    for (const s of sessions) {
-      const start = normalizeTime(s.startTime);
-      const end = normalizeTime(s.endTime);
-      if (start < '07:00') hasEarly = true;
-      if (start >= '18:00' || end > '18:00') hasEvening = true;
-      if (end > '21:00') hasAfter21 = true;
-    }
-    return {
-      slotMinTime: hasEarly ? '06:00:00' : '07:00:00',
-      slotMaxTime: hasAfter21 ? '22:00:00' : hasEvening ? '21:00:00' : '18:00:00',
-      hasEveningSession: hasEvening,
-    };
-  }, [sessions]);
+  const { slotMinTime, slotMaxTime, hasEveningSession, visibleShifts, lunchGap } =
+    useMemo(() => {
+      const ca1StartM = parseTimeToMinutes(effectivePeriods[1]?.start, 7 * 60);
+      const ca2EndM = parseTimeToMinutes(effectivePeriods[2]?.end, 12 * 60);
+      const ca3StartM = parseTimeToMinutes(effectivePeriods[3]?.start, 13 * 60);
+      const ca4EndM = parseTimeToMinutes(effectivePeriods[4]?.end, 18 * 60);
+      const ca5StartM = parseTimeToMinutes(effectivePeriods[5]?.start, 18 * 60 + 15);
+      const ca5EndM = parseTimeToMinutes(effectivePeriods[5]?.end, 21 * 60);
+
+      let earliestSessionM = ca1StartM;
+      let latestSessionM = ca4EndM;
+      let hasEvening = false;
+
+      for (const s of sessions) {
+        const startM = parseTimeToMinutes(normalizeTime(s.startTime), ca1StartM);
+        const endM = parseTimeToMinutes(normalizeTime(s.endTime), ca4EndM);
+        if (startM < earliestSessionM) earliestSessionM = startM;
+        if (endM > latestSessionM) latestSessionM = endM;
+        if (endM > ca4EndM || startM >= Math.min(ca5StartM, 18 * 60)) {
+          hasEvening = true;
+        }
+      }
+
+      const minHour = Math.max(0, Math.min(7, Math.floor(Math.min(ca1StartM, earliestSessionM) / 60)));
+      const targetMaxM = hasEvening ? Math.max(ca5EndM, latestSessionM) : Math.max(ca4EndM, latestSessionM);
+      const maxHour = Math.min(24, Math.max(minHour + 1, Math.ceil(targetMaxM / 60)));
+
+      const minM = minHour * 60;
+      const maxM = maxHour * 60;
+      const totalSpan = Math.max(60, maxM - minM);
+
+      const shiftIds = hasEvening ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
+      const shifts = shiftIds
+        .map((ca) => {
+          const p = effectivePeriods[ca] ?? DEFAULT_SHIFT_PERIODS[ca];
+          const sM = parseTimeToMinutes(p.start, minM);
+          const eM = parseTimeToMinutes(p.end, minM + 60);
+          if (eM <= sM || eM <= minM || sM >= maxM) return null;
+          const clampedStart = Math.max(minM, sM);
+          const clampedEnd = Math.min(maxM, eM);
+          return {
+            ca,
+            start: p.start,
+            end: p.end,
+            topPct: ((clampedStart - minM) / totalSpan) * 100,
+            heightPct: ((clampedEnd - clampedStart) / totalSpan) * 100,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+      const lunch =
+        ca3StartM - ca2EndM >= 30 && ca2EndM >= minM && ca3StartM <= maxM
+          ? {
+              topPct: ((ca2EndM - minM) / totalSpan) * 100,
+              heightPct: ((ca3StartM - ca2EndM) / totalSpan) * 100,
+            }
+          : null;
+
+      return {
+        slotMinTime: `${String(minHour).padStart(2, '0')}:00:00`,
+        slotMaxTime: `${String(maxHour).padStart(2, '0')}:00:00`,
+        minMinutes: minM,
+        maxMinutes: maxM,
+        hasEveningSession: hasEvening,
+        visibleShifts: shifts,
+        lunchGap: lunch,
+      };
+    }, [sessions, effectivePeriods]);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(measureShiftRail);
+    return () => cancelAnimationFrame(id);
+  }, [compact, slotMinTime, slotMaxTime, axisMode, calendarMode, sessions.length, measureShiftRail]);
 
   const isCurrentWeekDisplayed = useMemo(() => {
     if (!currentWeekBounds || !nowInfo) return true;
@@ -474,8 +567,9 @@ export function WeekView({
         lastEmittedRangeRef.current = rangeKey;
         onDateRangeChange?.(arg.start, endDisplay);
       }
+      requestAnimationFrame(measureShiftRail);
     },
-    [active, onDateRangeChange]
+    [active, onDateRangeChange, measureShiftRail]
   );
 
   const switchCalendarMode = useCallback((mode: 'timeGridWeek' | 'timeGridDay', targetDate?: Date) => {
@@ -547,7 +641,9 @@ export function WeekView({
     const isCompleted = props.status === 'completed';
     const palette = getCoursePalette(props.color);
     const statusLabel = props.status ? (SESSION_STATUS_LABELS[props.status] || props.status) : '';
-    const shiftLabel = getShiftShortLabel(detectShiftFromTime(props.startTime, props.endTime));
+    const shiftLabel = getShiftShortLabel(
+      detectShiftFromTime(props.startTime, props.endTime, effectivePeriods)
+    );
     const tooltipText = [
       props.courseCode ? `[${props.courseCode}] ${props.courseName || eventInfo.event.title}` : (props.courseName || eventInfo.event.title),
       `Thời gian: ${props.startTime}–${props.endTime}${shiftLabel ? ` (${shiftLabel})` : ''}`,
@@ -670,7 +766,7 @@ export function WeekView({
         )}
       </div>
     );
-  }, []);
+  }, [effectivePeriods]);
 
   const slotLabelContent = useCallback(
     (arg: { date: Date }) => {
@@ -694,32 +790,18 @@ export function WeekView({
       }
       if (m === 0) {
         const displayTime =
-          h === 18 && hasEveningSession ? '18:15' : `${String(h).padStart(2, '0')}:00`;
-        const shiftHint =
-          h === 18 && !hasEveningSession ? undefined : SHIFT_BY_HOUR[h];
+          h === 18 && hasEveningSession
+            ? effectivePeriods[5]?.start || '18:15'
+            : `${String(h).padStart(2, '0')}:00`;
         return (
-          <div className="inline-flex flex-row items-center justify-end gap-1.5 pr-1.5 leading-none whitespace-nowrap">
-            <span className="text-[10px] sm:text-[11px] font-medium text-muted-foreground tabular-nums">
-              {displayTime}
-            </span>
-            {shiftHint && (
-              <span
-                className={cn(
-                  'rounded px-1 py-[1px] text-[9px] font-semibold',
-                  shiftHint === 'Trưa'
-                    ? 'bg-muted text-muted-foreground'
-                    : 'bg-primary/10 text-primary'
-                )}
-              >
-                {shiftHint}
-              </span>
-            )}
-          </div>
+          <span className="inline-block pr-1.5 text-[10px] sm:text-[11px] font-medium text-muted-foreground tabular-nums whitespace-nowrap">
+            {displayTime}
+          </span>
         );
       }
       return '';
     },
-    [axisMode, hasEveningSession]
+    [axisMode, hasEveningSession, effectivePeriods]
   );
 
   const dayHeaderContent = useCallback(
@@ -907,6 +989,86 @@ export function WeekView({
             </button>
           </div>
 
+          {/* Shift Time Configuration Popover */}
+          {onUpdateClassPeriod && (
+            <Popover open={shiftEditorOpen} onOpenChange={setShiftEditorOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={cn('h-8 gap-1.5 text-xs', mobileMode === 'agenda' && 'hidden md:inline-flex')}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Giờ ca</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 p-3 space-y-3 rounded-xl">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-foreground">
+                    Cấu hình thời gian ca học theo trường
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Cột Ca bên trái TKB sẽ tự chia khoảng theo đúng giờ bạn đặt. Ca 5 tự hiện khi có lịch tối.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  {[1, 2, 3, 4, 5].map((ca) => (
+                    <div key={ca} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="w-16 font-medium shrink-0">
+                        {ca === 5 ? 'Ca 5 (Tối)' : `Ca ${ca}`}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="time"
+                          aria-label={`Giờ bắt đầu Ca ${ca}`}
+                          value={effectivePeriods[ca]?.start || ''}
+                          onChange={(e) => onUpdateClassPeriod(ca, 'start', e.target.value)}
+                          className="h-7 w-[92px] rounded-md border bg-background px-1.5 text-xs tabular-nums"
+                        />
+                        <span className="text-muted-foreground">–</span>
+                        <input
+                          type="time"
+                          aria-label={`Giờ kết thúc Ca ${ca}`}
+                          value={effectivePeriods[ca]?.end || ''}
+                          onChange={(e) => onUpdateClassPeriod(ca, 'end', e.target.value)}
+                          className="h-7 w-[92px] rounded-md border bg-background px-1.5 text-xs tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t">
+                  {onResetClassPeriods ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs gap-1 text-muted-foreground"
+                      onClick={onResetClassPeriods}
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Mặc định
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => {
+                      onSaveClassPeriods?.();
+                      setShiftEditorOpen(false);
+                    }}
+                  >
+                    Lưu cấu hình
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+
           {/* Density Toggle */}
           <Button
             type="button"
@@ -1092,7 +1254,11 @@ export function WeekView({
                               {normalizeTime(session.startTime)}–{normalizeTime(session.endTime)}
                               {(() => {
                                 const shift = getShiftShortLabel(
-                                  detectShiftFromTime(session.startTime, session.endTime)
+                                  detectShiftFromTime(
+                                    session.startTime,
+                                    session.endTime,
+                                    effectivePeriods
+                                  )
                                 );
                                 return shift ? ` · ${shift}` : '';
                               })()}
@@ -1140,6 +1306,9 @@ export function WeekView({
         <div
           ref={gridContainerRef}
           className={cn(
+            'flex items-stretch',
+            // Seamless divider between vertical Shift Rail and FullCalendar Time Axis
+            '[&_.fc-scrollgrid]:!rounded-l-none [&_.fc-scrollgrid]:!border-l-0',
             // Prominent red current-time indicator line + glowing dot
             '[&_.fc-timegrid-now-indicator-line]:border-t-2 [&_.fc-timegrid-now-indicator-line]:border-rose-500 [&_.fc-timegrid-now-indicator-line]:z-20',
             "[&_.fc-timegrid-now-indicator-line]:before:content-[''] [&_.fc-timegrid-now-indicator-line]:before:absolute [&_.fc-timegrid-now-indicator-line]:before:-left-1.5 [&_.fc-timegrid-now-indicator-line]:before:-top-[5px] [&_.fc-timegrid-now-indicator-line]:before:h-2.5 [&_.fc-timegrid-now-indicator-line]:before:w-2.5 [&_.fc-timegrid-now-indicator-line]:before:rounded-full [&_.fc-timegrid-now-indicator-line]:before:bg-rose-500 [&_.fc-timegrid-now-indicator-line]:before:ring-4 [&_.fc-timegrid-now-indicator-line]:before:ring-rose-500/25",
@@ -1150,52 +1319,132 @@ export function WeekView({
             '[&_.fc-timegrid-axis-frame]:justify-end [&_.fc-timegrid-slot-label-frame]:text-right',
             compact
               ? cn(
-                  'w-full min-w-[640px] sm:min-w-0 [&_.fc-col-header-cell]:!py-1 [&_.fc-col-header-cell-cushion]:text-[11px] sm:[&_.fc-col-header-cell-cushion]:text-xs [&_.fc-timegrid-slot]:h-auto',
+                  'w-full min-w-[680px] sm:min-w-0 [&_.fc-col-header-cell]:!py-1 [&_.fc-col-header-cell-cushion]:text-[11px] sm:[&_.fc-col-header-cell-cushion]:text-xs [&_.fc-timegrid-slot]:h-auto',
                   showEmptyBanner
                     ? 'h-[clamp(380px,calc(100dvh-260px),740px)]'
                     : 'h-[clamp(430px,calc(100dvh-205px),800px)]'
                 )
               : calendarMode === 'timeGridDay'
                 ? 'w-full min-w-0 [&_.fc-timegrid-slot]:h-[2.3em]'
-                : 'min-w-[680px] sm:min-w-0 [&_.fc-timegrid-slot]:h-[2.2em]'
+                : 'min-w-[720px] sm:min-w-0 [&_.fc-timegrid-slot]:h-[2.2em]'
           )}
         >
-          <FullCalendar
-            ref={calendarRef}
-            plugins={[timeGridPlugin, interactionPlugin]}
-            initialView="timeGridWeek"
-            locale={viLocale}
-            firstDay={1}
-            headerToolbar={false}
-            slotMinTime={slotMinTime}
-            slotMaxTime={slotMaxTime}
-            slotDuration={compact ? '01:00:00' : '00:30:00'}
-            snapDuration="00:15:00"
-            slotLabelInterval="01:00:00"
-            slotLabelContent={slotLabelContent}
-            slotLabelFormat={{
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: false,
-            }}
-            dayHeaderContent={dayHeaderContent}
-            allDaySlot={false}
-            nowIndicator={true}
-            slotEventOverlap={false}
-            editable={Boolean(onSessionReschedule)}
-            eventDurationEditable={Boolean(onSessionReschedule)}
-            height={compact ? '100%' : 'auto'}
-            eventMinHeight={compact ? 26 : 40}
-            dayHeaderClassNames={compact ? 'text-[11px] sm:text-xs' : 'text-xs sm:text-sm'}
-            expandRows={true}
-            events={events}
-            eventContent={renderEventContent}
-            eventClick={handleEventClick}
-            eventDrop={handleEventDropOrResize}
-            eventResize={handleEventDropOrResize}
-            datesSet={handleDatesSet}
-            eventClassNames="!bg-transparent !border-0 !shadow-none !p-0 overflow-visible"
-          />
+          {/* Dedicated Vertical Shift Rail separated from the Time Axis by a vertical divider */}
+          <div
+            aria-label="Cột ca học theo khung giờ"
+            className="relative w-[56px] sm:w-[68px] shrink-0 rounded-l-xl border border-r-2 border-border bg-muted/20 select-none overflow-hidden"
+          >
+            {/* Header cell aligned with FullCalendar day headers */}
+            <button
+              type="button"
+              disabled={!onUpdateClassPeriod}
+              onClick={() => onUpdateClassPeriod && setShiftEditorOpen(true)}
+              style={{ height: `${railGeometry.top}px` }}
+              title={onUpdateClassPeriod ? 'Nhấn để chỉnh giờ từng ca học' : 'Ca học'}
+              className={cn(
+                'w-full border-b border-border bg-muted/50 flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-semibold text-muted-foreground transition-colors',
+                onUpdateClassPeriod && 'hover:bg-muted hover:text-foreground cursor-pointer'
+              )}
+            >
+              <span>Ca</span>
+            </button>
+
+            {/* Proportional shift bands aligned pixel-for-pixel with FullCalendar slots */}
+            {railGeometry.height > 0 && (
+              <div
+                className="absolute inset-x-0"
+                style={{
+                  top: `${railGeometry.top}px`,
+                  height: `${railGeometry.height}px`,
+                }}
+              >
+                {visibleShifts.map((shift, idx) => (
+                  <button
+                    key={shift.ca}
+                    type="button"
+                    disabled={!onUpdateClassPeriod}
+                    onClick={() => onUpdateClassPeriod && setShiftEditorOpen(true)}
+                    style={{
+                      top: `${shift.topPct}%`,
+                      height: `${shift.heightPct}%`,
+                    }}
+                    title={`Ca ${shift.ca}: ${shift.start}–${shift.end}${
+                      shift.ca === 5 ? ' (Tiết 13–16)' : ''
+                    }${onUpdateClassPeriod ? ' — Nhấn để chỉnh giờ ca' : ''}`}
+                    className={cn(
+                      'absolute inset-x-0 flex flex-col items-center justify-center px-0.5 text-center border-y border-border/80 transition-colors',
+                      idx % 2 === 0
+                        ? 'bg-primary/[0.06] dark:bg-primary/[0.11]'
+                        : 'bg-primary/[0.03] dark:bg-primary/[0.06]',
+                      shift.ca === 5 && 'bg-indigo-500/10 dark:bg-indigo-500/15',
+                      onUpdateClassPeriod && 'hover:bg-primary/15 cursor-pointer'
+                    )}
+                  >
+                    <span className="text-[10px] sm:text-[11px] font-bold leading-tight text-primary">
+                      Ca {shift.ca}
+                    </span>
+                    <span className="text-[8px] sm:text-[8.5px] leading-tight text-muted-foreground tabular-nums tracking-tighter">
+                      {shift.start}
+                    </span>
+                    <span className="text-[8px] sm:text-[8.5px] leading-tight text-muted-foreground tabular-nums tracking-tighter">
+                      {shift.end}
+                    </span>
+                  </button>
+                ))}
+
+                {lunchGap && (
+                  <div
+                    style={{
+                      top: `${lunchGap.topPct}%`,
+                      height: `${lunchGap.heightPct}%`,
+                    }}
+                    className="absolute inset-x-0 flex items-center justify-center bg-muted/40 text-[8.5px] sm:text-[9px] font-medium text-muted-foreground/80"
+                  >
+                    Trưa
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0 h-full">
+            <FullCalendar
+              ref={calendarRef}
+              plugins={[timeGridPlugin, interactionPlugin]}
+              initialView="timeGridWeek"
+              locale={viLocale}
+              firstDay={1}
+              headerToolbar={false}
+              slotMinTime={slotMinTime}
+              slotMaxTime={slotMaxTime}
+              slotDuration={compact ? '01:00:00' : '00:30:00'}
+              snapDuration="00:15:00"
+              slotLabelInterval="01:00:00"
+              slotLabelContent={slotLabelContent}
+              slotLabelFormat={{
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              }}
+              dayHeaderContent={dayHeaderContent}
+              allDaySlot={false}
+              nowIndicator={true}
+              slotEventOverlap={false}
+              editable={Boolean(onSessionReschedule)}
+              eventDurationEditable={Boolean(onSessionReschedule)}
+              height={compact ? '100%' : 'auto'}
+              eventMinHeight={compact ? 26 : 40}
+              dayHeaderClassNames={compact ? 'text-[11px] sm:text-xs' : 'text-xs sm:text-sm'}
+              expandRows={true}
+              events={events}
+              eventContent={renderEventContent}
+              eventClick={handleEventClick}
+              eventDrop={handleEventDropOrResize}
+              eventResize={handleEventDropOrResize}
+              datesSet={handleDatesSet}
+              eventClassNames="!bg-transparent !border-0 !shadow-none !p-0 overflow-visible"
+            />
+          </div>
         </div>
       </div>
 

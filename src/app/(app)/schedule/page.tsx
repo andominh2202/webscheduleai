@@ -280,6 +280,16 @@ export default function SchedulePage() {
     toast.success('Đã lưu giờ học theo ca trên thiết bị này.');
   };
 
+  const resetClassPeriods = () => {
+    setClassPeriods(DEFAULT_CLASS_PERIODS);
+    try {
+      window.localStorage.removeItem(CLASS_PERIODS_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    toast.success('Đã khôi phục giờ học theo ca mặc định.');
+  };
+
   const currentRangeRef = useRef<{ start: Date; end: Date } | null>(null);
   const requestIdRef = useRef(0);
 
@@ -664,6 +674,10 @@ export default function SchedulePage() {
               active={activeTab === 'week'}
               selectedSessionId={selectedSessionId}
               hasActiveFilter={activeFilterCount > 0}
+              classPeriods={classPeriods}
+              onUpdateClassPeriod={updateClassPeriod}
+              onSaveClassPeriods={saveClassPeriods}
+              onResetClassPeriods={resetClassPeriods}
               onClearFilter={clearSharedFilters}
               onOpenMakeup={() => setMakeupOpen(true)}
               onOpenImport={() => setImportOpen(true)}
