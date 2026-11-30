@@ -250,16 +250,16 @@ test('examSchema: validates date, optional HH:mm times, and startTime < endTime'
   assert.equal(badTimeFormat.success, false);
 });
 
-test('requiredUsernameSchema & optionalUsernameSchema: enforce 3-30 chars [a-zA-Z0-9._], no @, lowercases', () => {
-  const reqOk = requiredUsernameSchema.safeParse('  Minh.An_06 ');
+test('requiredUsernameSchema & optionalUsernameSchema: enforce 3-30 chars [a-zA-Z0-9], no special chars, lowercases', () => {
+  const reqOk = requiredUsernameSchema.safeParse('  MinhAn06 ');
   assert.equal(reqOk.success, true);
-  if (reqOk.success) assert.equal(reqOk.data, 'minh.an_06');
+  if (reqOk.success) assert.equal(reqOk.data, 'minhan06');
   assert.equal(requiredUsernameSchema.safeParse('').success, false);
   assert.equal(requiredUsernameSchema.safeParse('   ').success, false);
 
-  const ok = optionalUsernameSchema.safeParse('  Minh.An_06 ');
+  const ok = optionalUsernameSchema.safeParse('  MinhAn06 ');
   assert.equal(ok.success, true);
-  if (ok.success) assert.equal(ok.data, 'minh.an_06');
+  if (ok.success) assert.equal(ok.data, 'minhan06');
 
   const empty = optionalUsernameSchema.safeParse('   ');
   assert.equal(empty.success, true);
@@ -270,6 +270,8 @@ test('requiredUsernameSchema & optionalUsernameSchema: enforce 3-30 chars [a-zA-
   assert.equal(requiredUsernameSchema.safeParse('user@mail.com').success, false); // contains @
   assert.equal(requiredUsernameSchema.safeParse('minh an').success, false); // spaces
   assert.equal(requiredUsernameSchema.safeParse('minh-an').success, false); // hyphen disallowed
+  assert.equal(requiredUsernameSchema.safeParse('minh.an').success, false); // dot disallowed
+  assert.equal(requiredUsernameSchema.safeParse('minh_an').success, false); // underscore disallowed
 });
 
 console.log(`PASS ${passed} date-time & schema validation tests`);

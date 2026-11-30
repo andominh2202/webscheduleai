@@ -9,9 +9,9 @@ import {
 const DATE_INVALID_MSG = 'Ngày không hợp lệ (định dạng dd/MM/yyyy hoặc yyyy-MM-dd)';
 const TIME_INVALID_MSG = 'Giờ phải đúng định dạng HH:mm (00:00–23:59)';
 
-export const USERNAME_REGEX = /^[a-zA-Z0-9._]{3,30}$/;
+export const USERNAME_REGEX = /^[a-zA-Z0-9]{3,30}$/;
 export const USERNAME_INVALID_MSG =
-  'Tên đăng nhập dài 3–30 ký tự, chỉ gồm chữ cái, số, dấu chấm (.) hoặc gạch dưới (_) và không chứa @';
+  'Tên đăng nhập dài 3–30 ký tự, chỉ gồm chữ cái (hoa/thường) và số, không chứa ký tự đặc biệt';
 
 export const requiredUsernameSchema = z
   .string()

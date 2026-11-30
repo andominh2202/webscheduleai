@@ -399,7 +399,7 @@ export default function LoginPage() {
                           id="reg-username"
                           type="text"
                           autoComplete="username"
-                          placeholder="VD: minh.an_06 (3–30 ký tự, không chứa @)"
+                          placeholder="VD: MinhAn06 (3–30 ký tự)"
                           value={regUsername}
                           onChange={(e) => {
                             setRegUsername(e.target.value);
@@ -408,7 +408,7 @@ export default function LoginPage() {
                           required
                         />
                         <p className="text-[11px] text-muted-foreground">
-                          Chỉ gồm chữ cái, số, dấu chấm (.) hoặc gạch dưới (_). Không thể thay đổi sau khi đăng ký.
+                          Chỉ gồm chữ cái (hoa, thường) và số, không có ký tự đặc biệt. Không thể thay đổi sau khi đăng ký.
                         </p>
                       </div>
                       <div className="space-y-1.5">
