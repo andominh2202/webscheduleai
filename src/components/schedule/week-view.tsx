@@ -193,6 +193,23 @@ function parseTimeToMinutes(timeStr?: string | null, fallbackMinutes = 420): num
   return h * 60 + m;
 }
 
+function formatShortVnTime(timeStr?: string | null): string {
+  if (!timeStr) return '';
+  const [hStr, mStr = '00'] = timeStr.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return timeStr;
+  return m === 0 ? `${h}h` : `${h}h${String(m).padStart(2, '0')}`;
+}
+
+const SHIFT_PERIOD_LABELS: Record<number, string> = {
+  1: 'Tiết 1–3',
+  2: 'Tiết 4–6',
+  3: 'Tiết 7–9',
+  4: 'Tiết 10–12',
+  5: 'Tiết 13–16',
+};
+
 const PERIOD_HOURS: Record<number, { label: string; time?: string }> = {
   6: { label: 'Sớm', time: '06:00' },
   7: { label: 'Tiết 1–2', time: '07:00' },
@@ -1317,6 +1334,7 @@ export function WeekView({
             '[&_.fc-timegrid-col.fc-day-today]:bg-primary/[0.025]',
             '[&_.fc-col-header-cell.fc-day-today]:bg-primary/10 [&_.fc-col-header-cell.fc-day-today_.fc-col-header-cell-cushion]:text-primary [&_.fc-col-header-cell.fc-day-today_.fc-col-header-cell-cushion]:font-bold',
             '[&_.fc-timegrid-axis-frame]:justify-end [&_.fc-timegrid-slot-label-frame]:text-right',
+            '[&_.fc-timegrid-slots]:bg-[radial-gradient(hsl(var(--muted-foreground)/0.14)_1px,transparent_1px)] [&_.fc-timegrid-slots]:[background-size:16px_16px]',
             compact
               ? cn(
                   'w-full min-w-[680px] sm:min-w-0 [&_.fc-col-header-cell]:!py-1 [&_.fc-col-header-cell-cushion]:text-[11px] sm:[&_.fc-col-header-cell-cushion]:text-xs [&_.fc-timegrid-slot]:h-auto',
@@ -1332,7 +1350,7 @@ export function WeekView({
           {/* Dedicated Vertical Shift Rail separated from the Time Axis by a vertical divider */}
           <div
             aria-label="Cột ca học theo khung giờ"
-            className="relative w-[56px] sm:w-[68px] shrink-0 rounded-l-xl border border-r-2 border-border bg-muted/20 select-none overflow-hidden"
+            className="relative w-[78px] sm:w-[94px] shrink-0 rounded-l-xl border border-r-2 border-border bg-muted/20 select-none overflow-hidden"
           >
             {/* Header cell aligned with FullCalendar day headers */}
             <button
@@ -1342,11 +1360,11 @@ export function WeekView({
               style={{ height: `${railGeometry.top}px` }}
               title={onUpdateClassPeriod ? 'Nhấn để chỉnh giờ từng ca học' : 'Ca học'}
               className={cn(
-                'w-full border-b border-border bg-muted/50 flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-semibold text-muted-foreground transition-colors',
+                'w-full border-b border-border bg-muted/50 flex flex-col items-center justify-center gap-0.5 text-[11px] sm:text-xs font-semibold text-muted-foreground transition-colors',
                 onUpdateClassPeriod && 'hover:bg-muted hover:text-foreground cursor-pointer'
               )}
             >
-              <span>Ca</span>
+              <span>Ca học</span>
             </button>
 
             {/* Proportional shift bands aligned pixel-for-pixel with FullCalendar slots */}
@@ -1368,26 +1386,24 @@ export function WeekView({
                       top: `${shift.topPct}%`,
                       height: `${shift.heightPct}%`,
                     }}
-                    title={`Ca ${shift.ca}: ${shift.start}–${shift.end}${
-                      shift.ca === 5 ? ' (Tiết 13–16)' : ''
-                    }${onUpdateClassPeriod ? ' — Nhấn để chỉnh giờ ca' : ''}`}
+                    title={`Ca ${shift.ca}: ${formatShortVnTime(shift.start)}–${formatShortVnTime(shift.end)} (${SHIFT_PERIOD_LABELS[shift.ca] || ''})${onUpdateClassPeriod ? ' — Nhấn để chỉnh giờ ca' : ''}`}
                     className={cn(
-                      'absolute inset-x-0 flex flex-col items-center justify-center px-0.5 text-center border-y border-border/80 transition-colors',
+                      'absolute inset-x-0 flex flex-col items-center justify-center px-1 text-center border-y border-border/80 transition-colors gap-0.5',
                       idx % 2 === 0
-                        ? 'bg-primary/[0.06] dark:bg-primary/[0.11]'
-                        : 'bg-primary/[0.03] dark:bg-primary/[0.06]',
+                        ? 'bg-primary/[0.07] dark:bg-primary/[0.12]'
+                        : 'bg-primary/[0.03] dark:bg-primary/[0.07]',
                       shift.ca === 5 && 'bg-indigo-500/10 dark:bg-indigo-500/15',
                       onUpdateClassPeriod && 'hover:bg-primary/15 cursor-pointer'
                     )}
                   >
-                    <span className="text-[10px] sm:text-[11px] font-bold leading-tight text-primary">
+                    <span className="text-[11px] sm:text-xs font-bold leading-none text-primary">
                       Ca {shift.ca}
                     </span>
-                    <span className="text-[8px] sm:text-[8.5px] leading-tight text-muted-foreground tabular-nums tracking-tighter">
-                      {shift.start}
+                    <span className="text-[10.5px] sm:text-xs font-semibold leading-tight text-foreground/90 tabular-nums whitespace-nowrap">
+                      {formatShortVnTime(shift.start)}–{formatShortVnTime(shift.end)}
                     </span>
-                    <span className="text-[8px] sm:text-[8.5px] leading-tight text-muted-foreground tabular-nums tracking-tighter">
-                      {shift.end}
+                    <span className="text-[9px] sm:text-[9.5px] leading-none text-muted-foreground/85 hidden sm:inline">
+                      {SHIFT_PERIOD_LABELS[shift.ca]}
                     </span>
                   </button>
                 ))}
@@ -1398,16 +1414,64 @@ export function WeekView({
                       top: `${lunchGap.topPct}%`,
                       height: `${lunchGap.heightPct}%`,
                     }}
-                    className="absolute inset-x-0 flex items-center justify-center bg-muted/40 text-[8.5px] sm:text-[9px] font-medium text-muted-foreground/80"
+                    className="absolute inset-x-0 flex flex-col items-center justify-center bg-muted/45 text-center px-1"
                   >
-                    Trưa
+                    <span className="text-[9.5px] sm:text-[10px] font-semibold text-muted-foreground leading-tight">
+                      Nghỉ trưa
+                    </span>
+                    <span className="text-[9px] sm:text-[9.5px] text-muted-foreground/80 tabular-nums leading-tight">
+                      {formatShortVnTime(effectivePeriods[2]?.end)}–{formatShortVnTime(effectivePeriods[3]?.start)}
+                    </span>
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          <div className="flex-1 min-w-0 h-full">
+          <div className="relative flex-1 min-w-0 h-full">
+            {lunchGap && railGeometry.height > 0 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  top: `${railGeometry.top + (railGeometry.height * lunchGap.topPct) / 100}px`,
+                  height: `${(railGeometry.height * lunchGap.heightPct) / 100}px`,
+                }}
+                className="pointer-events-none absolute left-[48px] right-0 z-[1] flex items-center justify-center border-y border-dashed border-border/50 bg-muted/20"
+              >
+                <span className="rounded-full bg-background/80 px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground/75 border border-border/40">
+                  Nghỉ trưa · {formatShortVnTime(effectivePeriods[2]?.end)}–{formatShortVnTime(effectivePeriods[3]?.start)}
+                </span>
+              </div>
+            )}
+
+            {!loading && calendarMode === 'timeGridWeek' && railGeometry.height > 0 && groupedWeekDays.length === 7 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  top: `${railGeometry.top}px`,
+                  height: `${railGeometry.height}px`,
+                }}
+                className="pointer-events-none absolute left-[48px] right-0 z-[1] grid grid-cols-7"
+              >
+                {groupedWeekDays.map((day) => (
+                  <div key={day.dateKey} className="flex items-center justify-center">
+                    {day.items.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenMakeup?.()}
+                        disabled={!onOpenMakeup}
+                        className={cn(
+                          'pointer-events-auto rounded-lg border border-dashed border-border/60 bg-background/60 px-2 py-1 text-[10px] font-medium text-muted-foreground/75 backdrop-blur-[1px] transition-colors',
+                          onOpenMakeup && 'hover:border-primary/50 hover:text-primary hover:bg-primary/5 cursor-pointer'
+                        )}
+                      >
+                        {onOpenMakeup ? '+ Trống lịch' : 'Trống lịch'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             <FullCalendar
               ref={calendarRef}
               plugins={[timeGridPlugin, interactionPlugin]}
