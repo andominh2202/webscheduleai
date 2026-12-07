@@ -1,7 +1,7 @@
 const { app, BrowserWindow, shell, Menu } = require('electron');
 const path = require('path');
 
-const APP_URL = process.env.WEBSCHEDULE_URL || 'https://webscheduleai.vercel.app';
+const APP_URL = process.env.WEBSCHEDULE_URL || 'https://webscheduleai.app';
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -20,7 +20,9 @@ function createWindow() {
   });
 
   Menu.setApplicationMenu(null);
-  win.loadURL(APP_URL);
+  win.webContents.session.clearCache().finally(() => {
+    win.loadURL(APP_URL);
+  });
 
   // Open external links (Google, GitHub, etc.) in default browser
   win.webContents.setWindowOpenHandler(({ url }) => {
