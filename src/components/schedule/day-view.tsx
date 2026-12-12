@@ -682,12 +682,18 @@ export function DayView({
                                 {SESSION_STATUS_LABELS[session.status] ?? session.status}
                               </Badge>
                             )}
-                            {(session.type === 'makeup' || session.type === 'moved') && (
+                            {(session.type === 'makeup' ||
+                              session.type === 'moved' ||
+                              session.type === 'practice') && (
                               <Badge
                                 variant="secondary"
                                 className="text-[10px] bg-violet-500/15 text-violet-700 dark:text-violet-300"
                               >
-                                {session.type === 'makeup' ? 'Học bù' : 'Đổi lịch'}
+                                {session.type === 'makeup'
+                                  ? 'Học bù'
+                                  : session.type === 'practice'
+                                    ? 'Thực hành'
+                                    : 'Đổi lịch'}
                               </Badge>
                             )}
                           </div>

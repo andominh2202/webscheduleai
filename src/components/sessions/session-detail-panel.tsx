@@ -611,6 +611,8 @@ export function SessionDetailPanel({
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [updatingStatus, setUpdatingStatus] = React.useState(false);
+  const [confirmDeleteSession, setConfirmDeleteSession] = React.useState(false);
+  const [deletingSession, setDeletingSession] = React.useState(false);
   const [showCourseGrading, setShowCourseGrading] = React.useState(false);
 
   // Checklist form
@@ -715,6 +717,26 @@ export function SessionDetailPanel({
       toast.error('Cập nhật trạng thái thất bại');
     } finally {
       setUpdatingStatus(false);
+    }
+  };
+
+  const handleDeleteSession = async () => {
+    if (!session || deletingSession) return;
+    setDeletingSession(true);
+    try {
+      const res = await fetch(`/api/sessions/${session.id}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'Không thể xóa buổi học');
+      toast.success('Đã xóa buổi học khỏi thời khóa biểu');
+      setConfirmDeleteSession(false);
+      notifyUpdated();
+      handleClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Xóa buổi học thất bại');
+    } finally {
+      setDeletingSession(false);
     }
   };
 
@@ -1592,6 +1614,56 @@ export function SessionDetailPanel({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </section>
+
+            {/* Delete erroneous session */}
+            <section className="pt-3 border-t border-border/70">
+              {!confirmDeleteSession ? (
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    Buổi học bị trùng hoặc nhận diện sai?
+                  </p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setConfirmDeleteSession(true)}
+                    className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Xóa buổi học này</span>
+                  </Button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <p className="text-xs font-medium text-destructive">
+                    Xóa vĩnh viễn buổi học này (gồm ghi chú &amp; checklist của buổi)?
+                  </p>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={deletingSession}
+                      onClick={() => setConfirmDeleteSession(false)}
+                      className="h-7 text-xs"
+                    >
+                      Hủy
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={deletingSession}
+                      onClick={() => void handleDeleteSession()}
+                      className="h-7 text-xs gap-1"
+                    >
+                      {deletingSession && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span>Xác nhận xóa</span>
+                    </Button>
+                  </div>
                 </div>
               )}
             </section>

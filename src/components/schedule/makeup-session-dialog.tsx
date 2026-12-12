@@ -6,10 +6,13 @@ import {
   AlertCircle,
   CalendarPlus,
   Clock,
+  FlaskConical,
   Loader2,
   MapPin,
+  Plus,
   RefreshCw,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
   Dialog,
@@ -31,7 +34,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
-import { toVnDateString } from '@/lib/timezone';
+import { VnDateInput, isoToVnDisplay } from '@/components/ui/vn-date-input';
+import { addVnDays, parseVnDate, toVnDateString } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
 import type { ListViewCourse } from './list-view';
 
@@ -42,7 +46,7 @@ interface MakeupSessionDialogProps {
   onSaved?: () => void;
 }
 
-type SessionKind = 'makeup' | 'moved' | 'regular';
+type SessionKind = 'makeup' | 'moved' | 'practice' | 'regular';
 
 const SESSION_KIND_OPTIONS: Array<{
   value: SessionKind;
@@ -53,19 +57,25 @@ const SESSION_KIND_OPTIONS: Array<{
   {
     value: 'makeup',
     label: 'Học bù',
-    desc: 'Bù cho buổi nghỉ trước đó',
+    desc: 'Bù buổi nghỉ trước',
     icon: CalendarPlus,
+  },
+  {
+    value: 'practice',
+    label: 'Thực hành',
+    desc: 'Thêm từng tuần TH',
+    icon: FlaskConical,
   },
   {
     value: 'moved',
     label: 'Đổi lịch',
-    desc: 'Dời sang khung giờ khác',
+    desc: 'Dời sang giờ khác',
     icon: RefreshCw,
   },
   {
     value: 'regular',
     label: 'Tăng cường',
-    desc: 'Buổi ôn tập / phụ đạo thêm',
+    desc: 'Ôn tập / phụ đạo',
     icon: Sparkles,
   },
 ];
@@ -101,6 +111,7 @@ export function MakeupSessionDialog({
 }: MakeupSessionDialogProps) {
   const [courseId, setCourseId] = React.useState('');
   const [date, setDate] = React.useState(() => toVnDateString(new Date()));
+  const [extraDates, setExtraDates] = React.useState<string[]>([]);
   const [startTime, setStartTime] = React.useState('07:00');
   const [endTime, setEndTime] = React.useState('09:25');
   const [room, setRoom] = React.useState('');
@@ -131,6 +142,30 @@ export function MakeupSessionDialog({
     }
   }, [open, courses]);
 
+  const allSelectedDates = React.useMemo(() => {
+    const list = [date, ...extraDates].filter(Boolean);
+    return Array.from(new Set(list)).sort();
+  }, [date, extraDates]);
+
+  const appendWeeksFromLast = (weeks: number) => {
+    const anchor = allSelectedDates[allSelectedDates.length - 1] || date;
+    if (!anchor) return;
+    const nextIso = toVnDateString(addVnDays(parseVnDate(anchor), weeks * 7));
+    if (nextIso === date || extraDates.includes(nextIso)) return;
+    setExtraDates((prev) => [...prev, nextIso].sort());
+  };
+
+  const removeSelectedDate = (targetIso: string) => {
+    if (allSelectedDates.length <= 1) return;
+    if (targetIso === date) {
+      const [nextPrimary, ...rest] = extraDates;
+      setDate(nextPrimary || date);
+      setExtraDates(rest);
+    } else {
+      setExtraDates((prev) => prev.filter((d) => d !== targetIso));
+    }
+  };
+
   const timeInvalid = Boolean(startTime && endTime && startTime >= endTime);
   const durationLabel = React.useMemo(
     () => computeDurationLabel(startTime, endTime),
@@ -141,6 +176,10 @@ export function MakeupSessionDialog({
     e.preventDefault();
     if (!courseId) {
       toast.error('Vui lòng chọn môn học');
+      return;
+    }
+    if (allSelectedDates.length === 0) {
+      toast.error('Vui lòng chọn ít nhất một ngày học');
       return;
     }
     if (startTime >= endTime) {
@@ -155,7 +194,8 @@ export function MakeupSessionDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           courseId,
-          date,
+          date: allSelectedDates[0],
+          dates: allSelectedDates,
           startTime,
           endTime,
           room: room.trim() || undefined,
@@ -169,13 +209,19 @@ export function MakeupSessionDialog({
         throw new Error(data?.error || 'Không thể tạo buổi học');
       }
 
+      const createdCount = Number(data.createdCount ?? 1);
       if (Array.isArray(data.conflicts) && data.conflicts.length > 0) {
         const conflictName = data.conflicts[0].course?.name || 'môn khác';
-        toast.warning(`Đã tạo buổi học, nhưng bị trùng giờ với ${conflictName}`);
+        toast.warning(
+          `Đã tạo ${createdCount} buổi học, nhưng có buổi bị trùng giờ với ${conflictName}`
+        );
+      } else if (createdCount > 1) {
+        toast.success(`Đã thêm ${createdCount} buổi học vào thời khóa biểu`);
       } else {
         toast.success('Đã thêm buổi học vào thời khóa biểu');
       }
 
+      setExtraDates([]);
       setRoom('');
       setLocation('');
       setContent('');
@@ -194,10 +240,10 @@ export function MakeupSessionDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CalendarPlus className="h-5 w-5 text-primary" />
-            Thêm buổi học bù / Lịch đặc biệt
+            Thêm buổi Thực hành / Học bù / Đổi lịch
           </DialogTitle>
           <DialogDescription>
-            Tạo buổi học bù, đổi lịch hoặc buổi học tăng cường mà không ảnh hưởng lịch lặp hàng tuần.
+            Thêm 1 buổi đơn lẻ hoặc chọn nhiều tuần (thực hành từng tuần, học bù, đổi lịch) mà không ảnh hưởng lịch lặp gốc.
           </DialogDescription>
         </DialogHeader>
 
@@ -253,7 +299,7 @@ export function MakeupSessionDialog({
             <div
               role="radiogroup"
               aria-label="Chọn loại buổi học"
-              className="grid grid-cols-3 gap-2"
+              className="grid grid-cols-2 sm:grid-cols-4 gap-2"
             >
               {SESSION_KIND_OPTIONS.map((opt) => {
                 const Icon = opt.icon;
@@ -332,13 +378,14 @@ export function MakeupSessionDialog({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
               <div className="space-y-1">
                 <Label htmlFor="makeup-date" className="text-xs">
-                  Ngày học *
+                  Ngày học (dd/mm/yyyy) *
                 </Label>
-                <Input
+                <VnDateInput
                   id="makeup-date"
-                  type="date"
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={(iso) => {
+                    if (iso) setDate(iso);
+                  }}
                   required
                 />
               </div>
@@ -367,6 +414,60 @@ export function MakeupSessionDialog({
                   required
                 />
               </div>
+            </div>
+
+            {/* Multi-week / Practice Dates Quick Builder */}
+            <div className="space-y-2 pt-2 border-t border-dashed border-border/70">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Thêm nhiều tuần (VD: lịch thực hành từng tuần) — đang chọn{' '}
+                  <strong className="text-foreground">{allSelectedDates.length} buổi</strong>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-[11px] gap-1 bg-background"
+                    onClick={() => appendWeeksFromLast(1)}
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>+1 tuần</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-[11px] gap-1 bg-background"
+                    onClick={() => appendWeeksFromLast(2)}
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>+2 tuần</span>
+                  </Button>
+                </div>
+              </div>
+
+              {allSelectedDates.length > 1 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {allSelectedDates.map((iso, idx) => (
+                    <span
+                      key={iso}
+                      className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium tabular-nums"
+                    >
+                      <span className="text-muted-foreground">B{idx + 1}:</span>
+                      <span>{isoToVnDisplay(iso)}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeSelectedDate(iso)}
+                        aria-label={`Bỏ ngày ${isoToVnDisplay(iso)}`}
+                        className="ml-0.5 rounded hover:bg-destructive/15 hover:text-destructive p-0.5"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {timeInvalid && (
@@ -431,7 +532,9 @@ export function MakeupSessionDialog({
               disabled={submitting || courses.length === 0 || timeInvalid}
             >
               {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-              Thêm vào lịch
+              {allSelectedDates.length > 1
+                ? `Thêm ${allSelectedDates.length} buổi vào lịch`
+                : 'Thêm vào lịch'}
             </Button>
           </DialogFooter>
         </form>
