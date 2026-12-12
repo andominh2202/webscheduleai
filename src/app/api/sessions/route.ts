@@ -38,6 +38,12 @@ export async function GET(req: NextRequest) {
         ...(startDate || endDate ? { date: dateFilter } : {}),
       },
       include: {
+        schedule: {
+          select: {
+            startPeriod: true,
+            numPeriods: true,
+          },
+        },
         course: {
           select: {
             id: true,

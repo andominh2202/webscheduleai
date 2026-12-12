@@ -56,6 +56,11 @@ export interface WeekViewSession {
   status: string;
   type?: string;
   courseId: string;
+  scheduleId?: string | null;
+  schedule?: {
+    startPeriod?: number | null;
+    numPeriods?: number | null;
+  } | null;
   course: {
     id: string;
     name: string;

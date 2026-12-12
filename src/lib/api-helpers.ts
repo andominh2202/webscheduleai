@@ -7,6 +7,7 @@ import {
   parseVnDate,
   toVnDateString,
 } from '@/lib/timezone';
+import { computeHolidayAwareSessionPlan } from '@/lib/vn-holidays';
 
 export class AuthError extends Error {
   constructor(message = 'Unauthorized') {
@@ -93,31 +94,33 @@ export async function generateSessions(scheduleId: string, tx?: Prisma.Transacti
 
     if (!schedule) return 0;
 
-    const startDate = parseVnDate(schedule.startDate);
-    const endDate = parseVnDate(schedule.endDate);
+    // Đọc danh sách ngày nghỉ lễ / kỳ nghỉ Tết đang bật của người dùng
+    const activeHolidays = await client.holiday.findMany({
+      where: {
+        userId: schedule.course.userId,
+        isActive: true,
+      },
+      select: {
+        id: true,
+        name: true,
+        startDate: true,
+        endDate: true,
+        type: true,
+        isActive: true,
+        autoShift: true,
+      },
+    });
 
-    const targetDates: Date[] = [];
-    let current = parseVnDate(startDate);
+    const plan = computeHolidayAwareSessionPlan({
+      startDate: schedule.startDate,
+      endDate: schedule.endDate,
+      dayOfWeek: schedule.dayOfWeek,
+      weekType: schedule.weekType,
+      holidays: activeHolidays,
+    });
 
-    while (getVnDayOfWeek(current) !== schedule.dayOfWeek && current <= endDate) {
-      current = addVnDays(current, 1);
-    }
-
-    const seenDateKeys = new Set<string>();
-    while (current <= endDate) {
-      const weekNumber = getWeekNumberFromStart(current, startDate);
-      let shouldAdd = true;
-      if (schedule.weekType === 'even' && weekNumber % 2 !== 0) shouldAdd = false;
-      if (schedule.weekType === 'odd' && weekNumber % 2 === 0) shouldAdd = false;
-
-      const dateKey = toVnDateString(current);
-      if (shouldAdd && !seenDateKeys.has(dateKey)) {
-        seenDateKeys.add(dateKey);
-        targetDates.push(parseVnDate(dateKey));
-      }
-
-      current = addVnDays(current, 7);
-    }
+    const holidayDateKeys = new Set(plan.holidayDates.map((d) => toVnDateString(d)));
+    const targetDates: Date[] = [...plan.regularDates, ...plan.holidayDates];
 
     // 3. ĐỌC EXISTING SESSIONS TRONG TRANSACTION ĐÃ KHÓA
     const existingSessions = await client.courseSession.findMany({
@@ -169,13 +172,27 @@ export async function generateSessions(scheduleId: string, tx?: Prisma.Transacti
     }[] = [];
 
     const toUpdateIds: string[] = [];
+    const toMarkHolidayIds: string[] = [];
+    const toRestoreUpcomingIds: string[] = [];
+    const toRestoreCompletedIds: string[] = [];
 
     for (const targetDate of targetDates) {
       const key = toVnDateString(targetDate);
+      const isHolidayDate = holidayDateKeys.has(key);
       const existing = existingByDate.get(key);
       if (existing) {
         if (existing.type === 'regular') {
-          toUpdateIds.push(existing.id);
+          if (isHolidayDate) {
+            toMarkHolidayIds.push(existing.id);
+          } else if (existing.status === 'holiday') {
+            if (key < todayKey) {
+              toRestoreCompletedIds.push(existing.id);
+            } else {
+              toRestoreUpcomingIds.push(existing.id);
+            }
+          } else {
+            toUpdateIds.push(existing.id);
+          }
         }
         existingByDate.delete(key);
       } else {
@@ -188,7 +205,7 @@ export async function generateSessions(scheduleId: string, tx?: Prisma.Transacti
           courseId: schedule.courseId,
           scheduleId: schedule.id,
           type: 'regular',
-          status: key < todayKey ? 'completed' : 'upcoming',
+          status: isHolidayDate ? 'holiday' : key < todayKey ? 'completed' : 'upcoming',
         });
       }
     }
@@ -197,7 +214,11 @@ export async function generateSessions(scheduleId: string, tx?: Prisma.Transacti
     const idsToDetach: string[] = [];
 
     for (const sess of Array.from(existingByDate.values())) {
-      if (sess.type === 'regular' && !hasSessionUserData(sess) && sess.status === 'upcoming') {
+      if (
+        sess.type === 'regular' &&
+        !hasSessionUserData(sess) &&
+        (sess.status === 'upcoming' || sess.status === 'holiday')
+      ) {
         idsToDelete.push(sess.id);
       } else {
         idsToDetach.push(sess.id);
@@ -227,13 +248,49 @@ export async function generateSessions(scheduleId: string, tx?: Prisma.Transacti
         },
       });
     }
+    if (toMarkHolidayIds.length > 0) {
+      await client.courseSession.updateMany({
+        where: { id: { in: toMarkHolidayIds } },
+        data: {
+          startTime: schedule.startTime,
+          endTime: schedule.endTime,
+          room: schedule.room,
+          location: schedule.location,
+          status: 'holiday',
+        },
+      });
+    }
+    if (toRestoreUpcomingIds.length > 0) {
+      await client.courseSession.updateMany({
+        where: { id: { in: toRestoreUpcomingIds } },
+        data: {
+          startTime: schedule.startTime,
+          endTime: schedule.endTime,
+          room: schedule.room,
+          location: schedule.location,
+          status: 'upcoming',
+        },
+      });
+    }
+    if (toRestoreCompletedIds.length > 0) {
+      await client.courseSession.updateMany({
+        where: { id: { in: toRestoreCompletedIds } },
+        data: {
+          startTime: schedule.startTime,
+          endTime: schedule.endTime,
+          room: schedule.room,
+          location: schedule.location,
+          status: 'completed',
+        },
+      });
+    }
     if (toCreate.length > 0) {
       await client.courseSession.createMany({
         data: toCreate,
       });
     }
 
-    return targetDates.length;
+    return plan.regularDates.length;
   };
 
   if (tx) {
@@ -241,6 +298,24 @@ export async function generateSessions(scheduleId: string, tx?: Prisma.Transacti
   } else {
     return await prisma.$transaction(runGeneration);
   }
+}
+
+/**
+ * Đồng bộ lại toàn bộ lịch học lặp lại của người dùng khi có thay đổi ngày nghỉ lễ / kỳ nghỉ Tết.
+ */
+export async function recalculateUserSchedulesForHolidays(userId: string): Promise<number> {
+  const schedules = await prisma.schedule.findMany({
+    where: {
+      course: { userId },
+    },
+    select: { id: true },
+  });
+
+  for (const s of schedules) {
+    await generateSessions(s.id);
+  }
+
+  return schedules.length;
 }
 
 export function timeOverlaps(

@@ -246,6 +246,32 @@ CREATE INDEX "Exam_userId_idx" ON "Exam"("userId");
 -- CreateIndex
 CREATE INDEX "Exam_date_idx" ON "Exam"("date");
 
+-- CreateTable
+CREATE TABLE "Holiday" (
+    "id" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "startDate" TIMESTAMP(3) NOT NULL,
+    "endDate" TIMESTAMP(3) NOT NULL,
+    "type" TEXT NOT NULL DEFAULT 'CUSTOM',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "autoShift" BOOLEAN NOT NULL DEFAULT true,
+    "systemKey" TEXT,
+    "userId" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "Holiday_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Holiday_userId_systemKey_key" ON "Holiday"("userId", "systemKey");
+
+-- CreateIndex
+CREATE INDEX "Holiday_userId_idx" ON "Holiday"("userId");
+
+-- CreateIndex
+CREATE INDEX "Holiday_startDate_endDate_idx" ON "Holiday"("startDate", "endDate");
+
 -- AddForeignKey
 ALTER TABLE "Account" ADD CONSTRAINT "Account_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -290,4 +316,7 @@ ALTER TABLE "Exam" ADD CONSTRAINT "Exam_courseId_fkey" FOREIGN KEY ("courseId") 
 
 -- AddForeignKey
 ALTER TABLE "Exam" ADD CONSTRAINT "Exam_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Holiday" ADD CONSTRAINT "Holiday_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 

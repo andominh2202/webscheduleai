@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
       ...(endDate ? { lte: getVnDayBounds(endDate).end } : {}),
     };
 
-    const [courses, assignments, exams, sessions] = await Promise.all([
+    const [courses, assignments, exams, sessions, holidays] = await Promise.all([
       prisma.course.findMany({
         where: { userId },
         select: {
@@ -119,6 +119,12 @@ export async function GET(req: NextRequest) {
           type: true,
           courseId: true,
           scheduleId: true,
+          schedule: {
+            select: {
+              startPeriod: true,
+              numPeriods: true,
+            },
+          },
           course: {
             select: {
               id: true,
@@ -135,9 +141,23 @@ export async function GET(req: NextRequest) {
         },
         orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
       }),
+      prisma.holiday.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          name: true,
+          startDate: true,
+          endDate: true,
+          type: true,
+          isActive: true,
+          autoShift: true,
+          systemKey: true,
+        },
+        orderBy: [{ startDate: 'asc' }, { name: 'asc' }],
+      }),
     ]);
 
-    return NextResponse.json({ courses, assignments, exams, sessions });
+    return NextResponse.json({ courses, assignments, exams, sessions, holidays });
   } catch (error) {
     return handleApiError(error, 'Không thể tải dữ liệu thời khóa biểu');
   }

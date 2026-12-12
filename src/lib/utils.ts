@@ -77,6 +77,7 @@ export const SESSION_STATUS_LABELS: Record<string, string> = {
   upcoming: 'Sắp học',
   completed: 'Đã học',
   cancelled: 'Nghỉ học',
+  holiday: 'Nghỉ lễ',
 };
 
 export const EXAM_TYPE_LABELS: Record<string, string> = {

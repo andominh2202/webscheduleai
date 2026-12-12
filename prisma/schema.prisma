@@ -26,6 +26,7 @@ model User {
   courses     Course[]
   assignments Assignment[]
   exams       Exam[]
+  holidays    Holiday[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -155,7 +156,7 @@ model CourseSession {
   room        String?  // Phòng (có thể đổi phòng)
   location    String?  // Địa điểm
 
-  status      String   @default("upcoming") // "upcoming" | "completed" | "cancelled"
+  status      String   @default("upcoming") // "upcoming" | "completed" | "cancelled" | "holiday"
   type        String   @default("regular")  // "regular" | "makeup" | "moved"
   
   // Ghi chú riêng cho từng buổi
@@ -258,5 +259,27 @@ model Exam {
   @@index([courseId])
   @@index([userId])
   @@index([date])
+}
+
+// ==================== HOLIDAY (ngày nghỉ lễ & kỳ nghỉ Tết) ====================
+model Holiday {
+  id        String   @id @default(cuid())
+  name      String   // Tên kỳ nghỉ (e.g. "Tết Nguyên Đán 2026", "Quốc Khánh 2/9")
+  startDate DateTime // Ngày bắt đầu nghỉ
+  endDate   DateTime // Ngày kết thúc nghỉ
+  type      String   @default("CUSTOM") // "NATIONAL" | "TET" | "CUSTOM"
+  isActive  Boolean  @default(true)
+  autoShift Boolean  @default(true)     // Tự động giãn lịch khi có buổi trùng ngày nghỉ
+  systemKey String?  // Khóa định danh ngày lễ VN mặc định (tránh trùng khi đồng bộ)
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, systemKey])
+  @@index([userId])
+  @@index([startDate, endDate])
 }
 

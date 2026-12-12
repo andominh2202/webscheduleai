@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import {
+  Calendar,
   CalendarDays,
   CalendarPlus,
   CalendarRange,
@@ -15,6 +16,7 @@ import {
   HelpCircle,
   Image as ImageIcon,
   List,
+  PartyPopper,
   Printer,
   RefreshCw,
   Upload,
@@ -47,6 +49,8 @@ import { toast } from '@/components/ui/toast';
 import { dedupeRequest, getCached, invalidateCache, setCached } from '@/lib/client-cache';
 import { isValidTime24, isValidTimeRange } from '@/lib/date-time-validation';
 import { cn, SESSION_STATUS_LABELS } from '@/lib/utils';
+import type { HolidayRecord } from '@/lib/vn-holidays';
+import { DayViewSkeleton } from '@/components/schedule/day-view';
 import { WeekViewSkeleton, type WeekViewSession } from '@/components/schedule/week-view';
 import { ScheduleImportDialog } from '@/components/schedule/schedule-import-dialog';
 import {
@@ -55,6 +59,19 @@ import {
   type MonthViewExam,
 } from '@/components/schedule/month-view';
 import { ListViewSkeleton, type ListViewCourse } from '@/components/schedule/list-view';
+
+const DayView = dynamic(
+  () => import('@/components/schedule/day-view').then((m) => m.DayView),
+  { ssr: false, loading: () => <DayViewSkeleton /> }
+);
+
+const HolidayManagerDialog = dynamic(
+  () =>
+    import('@/components/schedule/holiday-manager-dialog').then(
+      (m) => m.HolidayManagerDialog
+    ),
+  { ssr: false }
+);
 
 const WeekView = dynamic(
   () => import('@/components/schedule/week-view').then((m) => m.WeekView),
@@ -81,7 +98,7 @@ const MakeupSessionDialog = dynamic(
   { ssr: false }
 );
 
-type ScheduleTab = 'week' | 'month' | 'list';
+type ScheduleTab = 'day' | 'week' | 'month' | 'list';
 type ScheduleSession = WeekViewSession;
 type ClassPeriod = { start: string; end: string };
 
@@ -90,6 +107,7 @@ interface ScheduleOverviewResponse {
   assignments?: MonthViewAssignment[];
   exams?: MonthViewExam[];
   sessions?: ScheduleSession[];
+  holidays?: HolidayRecord[];
 }
 
 const DEFAULT_CLASS_PERIODS: Record<number, ClassPeriod> = {
@@ -203,12 +221,13 @@ function exportWeekScheduleToPng(sessions: ScheduleSession[], startDate?: Date) 
 export default function SchedulePage() {
   const [activeTab, setActiveTab] = useState<ScheduleTab>('week');
   const [visitedTabs, setVisitedTabs] = useState<Record<ScheduleTab, boolean>>({
+    day: false,
     week: true,
     month: false,
     list: false,
   });
 
-  // Unified filters shared across Week, Month & List views
+  // Unified filters shared across Day, Week, Month & List views
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
 
@@ -217,11 +236,13 @@ export default function SchedulePage() {
   const [courses, setCourses] = useState<ListViewCourse[]>([]);
   const [assignments, setAssignments] = useState<MonthViewAssignment[]>([]);
   const [exams, setExams] = useState<MonthViewExam[]>([]);
+  const [holidays, setHolidays] = useState<HolidayRecord[]>([]);
 
   const [loadingSessions, setLoadingSessions] = useState<boolean>(true);
   const [loadingListSessions, setLoadingListSessions] = useState<boolean>(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [makeupOpen, setMakeupOpen] = useState(false);
+  const [holidayOpen, setHolidayOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [classPeriods, setClassPeriods] = useState<Record<number, ClassPeriod>>(
@@ -298,6 +319,9 @@ export default function SchedulePage() {
       setCourses(Array.isArray(payload.courses) ? payload.courses : []);
       setAssignments(Array.isArray(payload.assignments) ? payload.assignments : []);
       setExams(Array.isArray(payload.exams) ? payload.exams : []);
+      if (Array.isArray(payload.holidays)) {
+        setHolidays(payload.holidays);
+      }
       if (listMode) {
         setAllSessions(Array.isArray(payload.sessions) ? payload.sessions : []);
       } else {
@@ -480,7 +504,7 @@ export default function SchedulePage() {
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            Quản lý lịch học theo tuần, tháng, danh sách và ghi chép riêng cho từng buổi học
+            Quản lý lịch học theo ngày, tuần, tháng, danh sách, ngày nghỉ lễ &amp; ghi chép riêng cho từng buổi học
           </p>
         </div>
 
@@ -492,6 +516,21 @@ export default function SchedulePage() {
           >
             <CalendarPlus className="w-4 h-4" />
             <span>Học bù / Đổi lịch</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setHolidayOpen(true)}
+            className="gap-1.5"
+          >
+            <PartyPopper className="w-4 h-4 text-rose-500" />
+            <span>Ngày nghỉ &amp; Tết</span>
+            {holidays.filter((h) => h.isActive).length > 0 && (
+              <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                {holidays.filter((h) => h.isActive).length}
+              </Badge>
+            )}
           </Button>
 
           <Button
@@ -584,7 +623,11 @@ export default function SchedulePage() {
         className="space-y-4"
       >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 rounded-xl border bg-card/70 p-2 shadow-sm print:hidden">
-          <TabsList className="grid w-full md:w-auto grid-cols-3">
+          <TabsList className="grid w-full md:w-auto grid-cols-4">
+            <TabsTrigger value="day" className="gap-1.5 text-xs sm:text-sm">
+              <Calendar className="w-4 h-4" />
+              <span>Ngày</span>
+            </TabsTrigger>
             <TabsTrigger value="week" className="gap-1.5 text-xs sm:text-sm">
               <CalendarRange className="w-4 h-4" />
               <span>Tuần</span>
@@ -646,6 +689,9 @@ export default function SchedulePage() {
                 <SelectItem value="cancelled">
                   {SESSION_STATUS_LABELS.cancelled}
                 </SelectItem>
+                <SelectItem value="holiday">
+                  {SESSION_STATUS_LABELS.holiday}
+                </SelectItem>
                 <SelectItem value="makeup">Học bù / Đổi lịch</SelectItem>
               </SelectContent>
             </Select>
@@ -666,6 +712,25 @@ export default function SchedulePage() {
         </div>
 
         {/* Lazy-mounted Tab Panels (kept alive once visited for 0ms switching) */}
+        {visitedTabs.day && (
+          <div className={activeTab === 'day' ? 'block' : 'hidden'}>
+            <DayView
+              sessions={filteredRangeSessions}
+              holidays={holidays}
+              loading={loadingSessions}
+              active={activeTab === 'day'}
+              selectedSessionId={selectedSessionId}
+              hasActiveFilter={activeFilterCount > 0}
+              classPeriods={classPeriods}
+              onClearFilter={clearSharedFilters}
+              onOpenMakeup={() => setMakeupOpen(true)}
+              onOpenHolidays={() => setHolidayOpen(true)}
+              onSelectSession={setSelectedSessionId}
+              onDateRangeChange={handleDateRangeChange}
+            />
+          </div>
+        )}
+
         {visitedTabs.week && (
           <div className={activeTab === 'week' ? 'block' : 'hidden'}>
             <WeekView
@@ -742,6 +807,15 @@ export default function SchedulePage() {
           onOpenChange={setMakeupOpen}
           courses={courses}
           onSaved={handleRefresh}
+        />
+      )}
+
+      {/* Holiday & Tet Manager Dialog */}
+      {holidayOpen && (
+        <HolidayManagerDialog
+          open={holidayOpen}
+          onOpenChange={setHolidayOpen}
+          onChanged={handleRefresh}
         />
       )}
 

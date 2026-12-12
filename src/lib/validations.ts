@@ -138,7 +138,7 @@ export type ScheduleFormData = z.infer<typeof scheduleSchema>;
 // ==================== Session ====================
 export const sessionUpdateSchema = z
   .object({
-    status: z.enum(['upcoming', 'completed', 'cancelled']).optional(),
+    status: z.enum(['upcoming', 'completed', 'cancelled', 'holiday']).optional(),
     content: z.string().optional(),
     personalNote: z.string().optional(),
     room: z.string().optional(),
@@ -211,3 +211,25 @@ export const resourceSchema = z.object({
   type: z.enum(['link', 'file', 'note']).default('link'),
   sessionId: z.string(),
 });
+
+// ==================== Holiday ====================
+export const holidaySchema = z
+  .object({
+    name: z.string().trim().min(1, 'Tên kỳ nghỉ không được trống').max(120),
+    startDate: dateStringSchema('Chọn ngày bắt đầu nghỉ'),
+    endDate: dateStringSchema('Chọn ngày kết thúc nghỉ'),
+    type: z.enum(['NATIONAL', 'TET', 'CUSTOM']).default('CUSTOM'),
+    isActive: z.boolean().default(true),
+    autoShift: z.boolean().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (!isValidDateRange(data.startDate, data.endDate)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Ngày kết thúc phải sau hoặc bằng ngày bắt đầu',
+        path: ['endDate'],
+      });
+    }
+  });
+
+export type HolidayFormData = z.infer<typeof holidaySchema>;
