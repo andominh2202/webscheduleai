@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { recalculateUserSchedulesForHolidays, requireAuth } from '@/lib/api-helpers';
+import {
+  ensureHolidayTable,
+  recalculateUserSchedulesForHolidays,
+  requireAuth,
+} from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { parseVnDate, toVnDateString } from '@/lib/timezone';
 import { holidaySchema } from '@/lib/validations';
@@ -22,6 +26,7 @@ const syncNationalSchema = z.object({
 export async function GET(req: NextRequest) {
   try {
     const userId = await requireAuth();
+    await ensureHolidayTable();
     const { searchParams } = new URL(req.url);
     const yearParam = Number(searchParams.get('year'));
     const currentYear = Number(toVnDateString(new Date()).slice(0, 4));
@@ -52,6 +57,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const userId = await requireAuth();
+    await ensureHolidayTable();
     const body = await req.json();
 
     // Branch 1: Đồng bộ / bật tắt danh sách ngày lễ quốc gia Việt Nam theo năm

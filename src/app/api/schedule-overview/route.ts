@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/api-helpers';
+import { ensureHolidayTable, requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { getVnDayBounds } from '@/lib/timezone';
 
@@ -9,6 +9,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export async function GET(req: NextRequest) {
   try {
     const userId = await requireAuth();
+    await ensureHolidayTable();
     const { searchParams } = req.nextUrl;
     const startDate = searchParams.get('startDate');
     const endDate = searchParams.get('endDate');

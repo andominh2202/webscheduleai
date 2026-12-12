@@ -81,7 +81,63 @@ function hasSessionUserData(sess: {
  * - Không xóa bản ghi nào nếu cả hai session trùng đều chứa dữ liệu người dùng.
  * - Hỗ trợ truyền Prisma TransactionClient để hoạt động nguyên tử trong transaction import.
  */
+let holidayTableReadyPromise: Promise<void> | null = null;
+
+/**
+ * Đảm bảo bảng "Holiday" đã tồn tại trên PostgreSQL (idempotent, chỉ chạy 1 lần mỗi process).
+ * Tránh lỗi P2021 làm hỏng transaction import/schedule nếu DB chưa chạy migration thủ công.
+ */
+export async function ensureHolidayTable(): Promise<void> {
+  if (!holidayTableReadyPromise) {
+    holidayTableReadyPromise = (async () => {
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "Holiday" (
+          "id" TEXT NOT NULL,
+          "name" TEXT NOT NULL,
+          "startDate" TIMESTAMP(3) NOT NULL,
+          "endDate" TIMESTAMP(3) NOT NULL,
+          "type" TEXT NOT NULL DEFAULT 'CUSTOM',
+          "isActive" BOOLEAN NOT NULL DEFAULT true,
+          "autoShift" BOOLEAN NOT NULL DEFAULT true,
+          "systemKey" TEXT,
+          "userId" TEXT NOT NULL,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "Holiday_pkey" PRIMARY KEY ("id")
+        );
+      `);
+      await prisma.$executeRawUnsafe(
+        `CREATE UNIQUE INDEX IF NOT EXISTS "Holiday_userId_systemKey_key" ON "Holiday"("userId", "systemKey");`
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "Holiday_userId_idx" ON "Holiday"("userId");`
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "Holiday_startDate_endDate_idx" ON "Holiday"("startDate", "endDate");`
+      );
+      await prisma.$executeRawUnsafe(`
+        DO $$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint WHERE conname = 'Holiday_userId_fkey'
+          ) THEN
+            ALTER TABLE "Holiday"
+            ADD CONSTRAINT "Holiday_userId_fkey"
+            FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+          END IF;
+        END $$;
+      `);
+    })().catch((err) => {
+      holidayTableReadyPromise = null;
+      throw err;
+    });
+  }
+  await holidayTableReadyPromise;
+}
+
 export async function generateSessions(scheduleId: string, tx?: Prisma.TransactionClient): Promise<number> {
+  await ensureHolidayTable();
+
   const runGeneration = async (client: Prisma.TransactionClient): Promise<number> => {
     // 1. LẤY ADVISORY LOCK ĐẦU TIÊN: Tuần tự hóa các yêu cầu tạo/sửa đồng thời trước khi đọc
     await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`schedule:${scheduleId}`}))`;

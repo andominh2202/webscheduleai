@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { VnDateInput } from '@/components/ui/vn-date-input';
 import {
   Select,
   SelectContent,
@@ -371,17 +372,16 @@ export function HolidayManagerDialog({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="holiday-start" className="text-xs">
-                    Ngày bắt đầu nghỉ
+                    Ngày bắt đầu nghỉ (dd/mm/yyyy)
                   </Label>
-                  <Input
+                  <VnDateInput
                     id="holiday-start"
-                    type="date"
                     value={form.startDate}
-                    onChange={(e) =>
+                    onChange={(iso) =>
                       setForm((f) => ({
                         ...f,
-                        startDate: e.target.value,
-                        endDate: f.endDate && f.endDate >= e.target.value ? f.endDate : e.target.value,
+                        startDate: iso,
+                        endDate: f.endDate && f.endDate >= iso ? f.endDate : iso,
                       }))
                     }
                     required
@@ -389,14 +389,13 @@ export function HolidayManagerDialog({
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="holiday-end" className="text-xs">
-                    Ngày kết thúc nghỉ
+                    Ngày kết thúc nghỉ (dd/mm/yyyy)
                   </Label>
-                  <Input
+                  <VnDateInput
                     id="holiday-end"
-                    type="date"
                     value={form.endDate}
                     min={form.startDate || undefined}
-                    onChange={(e) => setForm((f) => ({ ...f, endDate: e.target.value }))}
+                    onChange={(iso) => setForm((f) => ({ ...f, endDate: iso }))}
                     required
                   />
                 </div>

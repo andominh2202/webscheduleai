@@ -4,6 +4,7 @@ import Papa from 'papaparse';
 import { prisma } from '@/lib/prisma';
 import {
   dateRangesOverlap,
+  ensureHolidayTable,
   generateSessions,
   getActiveSemester,
   requireAuth,
@@ -147,6 +148,8 @@ export async function POST(req: NextRequest) {
       }
       return { row, displayRow, name, courseCode, day, startTime, endTime, from, to };
     });
+
+    await ensureHolidayTable();
 
     // Toàn bộ quá trình ghi CSDL được bọc trong một Transaction duy nhất:
     // Đảm bảo tính nguyên tử (Atomicity) - nếu có lỗi ở bất kỳ dòng nào, toàn bộ sẽ được rollback sạch sẽ.

@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { format } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import {
-  Calendar as CalendarIcon,
   CalendarOff,
   CalendarPlus,
   ChevronLeft,
@@ -26,7 +25,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { VnDateInput } from '@/components/ui/vn-date-input';
 import {
   addVnDays,
   getVnDayOfWeek,
@@ -340,18 +339,14 @@ export function DayView({
                 </Button>
               </div>
 
-              <div className="relative flex items-center">
-                <CalendarIcon className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
-                <Input
-                  type="date"
-                  value={selectedYmd}
-                  onChange={(e) => {
-                    if (e.target.value) setSelectedYmd(e.target.value);
-                  }}
-                  aria-label="Chọn ngày xem lịch"
-                  className="h-9 pl-8 pr-2.5 w-[150px] text-xs bg-background"
-                />
-              </div>
+              <VnDateInput
+                value={selectedYmd}
+                onChange={(iso) => {
+                  if (iso) setSelectedYmd(iso);
+                }}
+                aria-label="Chọn ngày xem lịch"
+                className="w-[140px]"
+              />
             </div>
           </div>
 

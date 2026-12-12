@@ -29,6 +29,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { VnDateInput } from '@/components/ui/vn-date-input';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import {
@@ -1218,28 +1219,24 @@ export function ScheduleImportDialog({
 
                             <div className="sm:col-span-4 space-y-1">
                               <label className="text-[11px] font-medium text-muted-foreground">
-                                Ngày bắt đầu
+                                Ngày bắt đầu (dd/mm/yyyy)
                               </label>
-                              <input
-                                type="date"
+                              <VnDateInput
                                 aria-label="Ngày bắt đầu"
                                 value={row.startDate}
-                                onChange={(e) => updateImageRow(index, 'startDate', e.target.value)}
-                                className="h-9 w-full rounded-lg border bg-background px-2.5 text-xs tabular-nums"
+                                onChange={(iso) => updateImageRow(index, 'startDate', iso)}
                               />
                             </div>
 
                             <div className="sm:col-span-4 space-y-1">
                               <label className="text-[11px] font-medium text-muted-foreground">
-                                Ngày kết thúc
+                                Ngày kết thúc (dd/mm/yyyy)
                               </label>
-                              <input
-                                type="date"
+                              <VnDateInput
                                 aria-label="Ngày kết thúc"
                                 value={row.endDate}
                                 min={row.startDate || undefined}
-                                onChange={(e) => updateImageRow(index, 'endDate', e.target.value)}
-                                className="h-9 w-full rounded-lg border bg-background px-2.5 text-xs tabular-nums"
+                                onChange={(iso) => updateImageRow(index, 'endDate', iso)}
                               />
                             </div>
                           </div>
