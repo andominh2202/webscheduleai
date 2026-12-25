@@ -4,4 +4,8 @@
     <string name="title_activity_main">WebSchedule</string>
     <string name="package_name">com.webschedule.app</string>
     <string name="custom_url_scheme">com.webschedule.app</string>
+    <string name="widget_today_label">WebSchedule - Lịch học hôm nay</string>
+    <string name="widget_today_description">Xem nhanh lịch học hôm nay, bài tập sắp hạn và lịch thi trên màn hình chính.</string>
+    <string name="widget_next_label">WebSchedule - Buổi học tiếp theo</string>
+    <string name="widget_next_description">Widget nhỏ gọn 2x2 hiển thị buổi học kế tiếp, giờ học và phòng học.</string>
 </resources>

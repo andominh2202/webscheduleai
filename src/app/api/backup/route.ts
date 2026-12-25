@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 
+const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
+
 export async function GET() {
   try {
     const userId = await requireAuth();
@@ -31,6 +33,7 @@ export async function GET() {
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Disposition': `attachment; filename="webschedule-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+        'Cache-Control': 'private, no-store',
       },
     });
   } catch (error) {
@@ -41,8 +44,38 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const userId = await requireAuth();
-    const body = await req.json();
-    const data = body?.data;
+
+    const contentLengthHeader = req.headers.get('content-length');
+    if (contentLengthHeader) {
+      const declaredLength = Number(contentLengthHeader);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_BACKUP_BYTES) {
+        return NextResponse.json(
+          { error: 'Bản sao lưu quá lớn (tối đa 10 MB), đã từ chối để bảo vệ dữ liệu.' },
+          { status: 413 }
+        );
+      }
+    }
+
+    const rawText = await req.text();
+    if (Buffer.byteLength(rawText, 'utf8') > MAX_BACKUP_BYTES) {
+      return NextResponse.json(
+        { error: 'Bản sao lưu quá lớn (tối đa 10 MB), đã từ chối để bảo vệ dữ liệu.' },
+        { status: 413 }
+      );
+    }
+
+    let body: { version?: unknown; data?: Record<string, unknown> } | null = null;
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json(
+        { error: 'File sao lưu không phải JSON hợp lệ.' },
+        { status: 400 }
+      );
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data = body?.data as any;
 
     if (!data || !Array.isArray(data.semesters) || !Array.isArray(data.courses)) {
       return NextResponse.json(

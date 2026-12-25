@@ -27,7 +27,7 @@
         <receiver
             android:name=".ScheduleWidgetProvider"
             android:exported="true"
-            android:label="WebSchedule - Lịch học hôm nay">
+            android:label="@string/widget_today_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.webschedule.app.ACTION_WIDGET_REFRESH" />
@@ -35,6 +35,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/schedule_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".NextClassWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_next_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.webschedule.app.ACTION_NEXT_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/next_class_widget_info" />
         </receiver>
 
         <provider

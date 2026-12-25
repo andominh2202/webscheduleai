@@ -39,6 +39,13 @@ import {
   THEME_MODE_STORAGE_KEY,
 } from '@/lib/timezone';
 import { invalidateCache } from '@/lib/client-cache';
+import {
+  buildGoogleCalendarAddByUrlLink,
+  buildKwgtFormula,
+  buildWidgetApiUrl,
+  hasAndroidWidgetBridge,
+  syncAndroidWidgetBridge,
+} from '@/lib/android-widget';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -121,13 +128,21 @@ export default function SettingsPage() {
   const [newPassword, setNewPassword] = React.useState<string>('');
   const [savingAccount, setSavingAccount] = React.useState(false);
   const [originUrl, setOriginUrl] = React.useState<string>('');
+  const [isAndroidApp, setIsAndroidApp] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     setMounted(true);
     if (typeof window !== 'undefined') {
       setOriginUrl(window.location.origin);
+      setIsAndroidApp(hasAndroidWidgetBridge());
     }
   }, []);
+
+  React.useEffect(() => {
+    if (calendarToken && hasAndroidWidgetBridge()) {
+      syncAndroidWidgetBridge(calendarToken);
+    }
+  }, [calendarToken]);
 
   const abortCtrlRef = React.useRef<AbortController | null>(null);
 
@@ -350,6 +365,10 @@ export default function SettingsPage() {
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingAccount) return;
+    if (newPassword && newPassword.length < 8) {
+      toast.error('Mật khẩu mới phải có ít nhất 8 ký tự');
+      return;
+    }
     setSavingAccount(true);
     try {
       const res = await fetch('/api/account', {
@@ -364,6 +383,11 @@ export default function SettingsPage() {
       if (!res.ok) throw new Error(data?.error || 'Không thể cập nhật tài khoản');
       setCurrentPassword('');
       setNewPassword('');
+      if (data?.passwordChanged) {
+        toast.success('Đã đổi mật khẩu. Vui lòng đăng nhập lại để bảo mật.');
+        await signOut({ callbackUrl: '/login' });
+        return;
+      }
       toast.success('Đã lưu thông tin tài khoản');
       router.refresh();
     } catch (err) {
@@ -383,7 +407,10 @@ export default function SettingsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error();
       setCalendarToken(data.calendarToken || '');
-      toast.success('Đã tạo lại mã liên kết Widget iPhone');
+      if (data.calendarToken) {
+        syncAndroidWidgetBridge(data.calendarToken);
+      }
+      toast.success('Đã tạo lại mã liên kết Widget & Lịch');
     } catch {
       toast.error('Không thể tạo lại mã liên kết');
     }
@@ -398,6 +425,9 @@ export default function SettingsPage() {
     originUrl && calendarToken
       ? `${originUrl}/widget?token=${calendarToken}`
       : '';
+  const widgetApiUrl = buildWidgetApiUrl(originUrl, calendarToken);
+  const googleCalendarAddUrl = buildGoogleCalendarAddByUrlLink();
+  const kwgtFormula = buildKwgtFormula(originUrl, calendarToken);
   const scriptableSnippet =
     originUrl && calendarToken
       ? `// Dán vào app Scriptable (iOS) để hiện Widget Lịch học
@@ -661,7 +691,7 @@ Script.complete();`
               <input
                 ref={importInputRef}
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.csv"
                 className="hidden"
                 onChange={handleImportFile}
               />
@@ -961,7 +991,7 @@ Script.complete();`
                       autoComplete="new-password"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Tối thiểu 6 ký tự"
+                      placeholder="Tối thiểu 8 ký tự"
                       className="h-9 text-sm"
                     />
                     <Button
@@ -975,6 +1005,158 @@ Script.complete();`
                   </div>
                 </div>
               </form>
+            </CardContent>
+          </Card>
+
+          {/* Android Widget */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg flex items-center gap-2">
+                <Smartphone className="h-5 w-5 text-primary shrink-0" />
+                Widget lịch học trên Android
+              </CardTitle>
+              <CardDescription>
+                Hỗ trợ 2 widget gốc (4×2 Lịch học hôm nay &amp; 2×2 Buổi học tiếp theo) tự động Sáng/Tối, Google Calendar hoặc KWGT.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-xl border p-3.5 space-y-2.5 bg-muted/25">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">
+                    Cách 1 (Khuyên dùng): Widget gốc từ App Android WebSchedule
+                  </p>
+                  <Badge variant="secondary" className="text-[11px]">
+                    4×2 &amp; 2×2 · Sáng/Tối
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Cài và đăng nhập ứng dụng <strong>WebSchedule (Android)</strong>, sau đó nhấn giữ màn hình chính →{' '}
+                  <strong>Tiện ích (Widgets)</strong> → chọn <strong>WebSchedule</strong> (<strong>Lịch học hôm nay</strong> hoặc{' '}
+                  <strong>Buổi học tiếp theo</strong>). Widget tự cập nhật mỗi 30 phút và khi rời ứng dụng.
+                </p>
+                {isAndroidApp && calendarToken && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={() => {
+                        const synced = syncAndroidWidgetBridge(calendarToken);
+                        if (synced) {
+                          toast.success('Đã đồng bộ token & làm mới Widget Android');
+                        } else {
+                          toast.error('Không tìm thấy cầu nối Widget trong ứng dụng');
+                        }
+                      }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Đồng bộ Widget Android ngay
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border p-3.5 space-y-2.5 bg-muted/25">
+                <p className="text-sm font-semibold">
+                  Cách 2: Đăng ký vào Google Calendar &amp; dùng Widget Lịch Android
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Sao chép link lịch <code>.ics</code> bên dưới, mở trang thêm lịch từ URL của Google Calendar rồi dán link vào. Sau đó thêm Widget{' '}
+                  <strong>Lịch Google (Google Calendar)</strong> ra màn hình chính Android.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => window.open(googleCalendarAddUrl, '_blank', 'noopener,noreferrer')}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Mở Google Calendar (Thêm từ URL)
+                  </Button>
+                  {feedHttpUrl && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(feedHttpUrl);
+                        toast.success('Đã sao chép link lịch .ics');
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Sao chép link lịch .ics
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border p-3.5 space-y-2.5 bg-muted/25">
+                <p className="text-sm font-semibold">
+                  Cách 3: Widget tùy biến KWGT hoặc Lối tắt Chrome
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Không cần cài APK: mở trang Widget bằng Chrome rồi chọn{' '}
+                  <strong>Thêm vào màn hình chính</strong>, hoặc dán công thức vào app{' '}
+                  <strong>KWGT</strong> để tự thiết kế widget trên Android.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {widgetPageUrl && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={() => window.open(widgetPageUrl, '_blank', 'noopener,noreferrer')}
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Xem thử giao diện Widget
+                    </Button>
+                  )}
+                  {kwgtFormula && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(kwgtFormula);
+                        toast.success('Đã sao chép công thức KWGT cho Android');
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Sao chép công thức KWGT
+                    </Button>
+                  )}
+                  {widgetApiUrl && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(widgetApiUrl);
+                        toast.success('Đã sao chép API JSON Widget');
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Sao chép API JSON
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1.5 text-xs text-muted-foreground"
+                    onClick={handleRegenerateToken}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Đổi mã link bảo mật
+                  </Button>
+                </div>
+              </div>
             </CardContent>
           </Card>
 

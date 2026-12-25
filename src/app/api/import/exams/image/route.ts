@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-helpers';
+import { detectImageMime } from '@/lib/image-validation';
+import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 import { handleApiError } from '@/lib/route-error';
 import {
   extractJsonArrayFromLlm,
@@ -11,7 +13,15 @@ export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth();
+    const userId = await requireAuth();
+    const rl = checkRateLimit(`ocr:user:${userId}`, 10, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return rateLimitResponse(
+        rl.retryAfterSeconds,
+        'Bạn đã quét OCR quá nhiều lần. Vui lòng thử lại sau ít phút.'
+      );
+    }
+
     const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
@@ -22,14 +32,9 @@ export async function POST(req: NextRequest) {
 
     const data = await req.formData();
     const file = data.get('file');
-    if (
-      !(file instanceof File) ||
-      !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
-      file.size === 0 ||
-      file.size > 5 * 1024 * 1024
-    ) {
+    if (!(file instanceof File) || file.size === 0 || file.size > 5 * 1024 * 1024) {
       return NextResponse.json(
-        { error: 'Chọn ảnh PNG/JPEG/WebP hợp lệ, dung lượng tối đa 5 MB.' },
+        { error: 'Ảnh không hợp lệ. Chỉ chấp nhận tệp PNG, JPEG hoặc WebP thực sự (≤ 5 MB).' },
         { status: 400 }
       );
     }
@@ -43,6 +48,13 @@ export async function POST(req: NextRequest) {
     }
 
     const bytes = Buffer.from(await file.arrayBuffer());
+    const detectedMime = detectImageMime(bytes);
+    if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024 || !detectedMime) {
+      return NextResponse.json(
+        { error: 'Ảnh không hợp lệ. Chỉ chấp nhận tệp PNG, JPEG hoặc WebP thực sự (≤ 5 MB).' },
+        { status: 400 }
+      );
+    }
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -58,7 +70,7 @@ export async function POST(req: NextRequest) {
               { type: 'text', text: VIETNAMESE_EXAM_OCR_PROMPT },
               {
                 type: 'image_url',
-                image_url: { url: `data:${file.type};base64,${bytes.toString('base64')}` },
+                image_url: { url: `data:${detectedMime};base64,${bytes.toString('base64')}` },
               },
             ],
           },

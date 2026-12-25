@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import * as XLSX from 'xlsx';
+import { readSheet } from 'read-excel-file/node';
 import Papa from 'papaparse';
 import { prisma } from '@/lib/prisma';
 import {
@@ -50,6 +50,19 @@ function parseOptionalPositiveInt(value: string): number | null {
   return Math.trunc(num);
 }
 
+const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_IMPORT_ROWS = 2000;
+
+function formatExcelCell(value: unknown): unknown {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getUTCFullYear();
+    const month = String(value.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(value.getUTCDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+  return value;
+}
+
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
@@ -77,6 +90,11 @@ export async function POST(req: NextRequest) {
       if (rows.length === 0) {
         throw new ImportValidationError('Không có dòng lịch học nào để lưu.');
       }
+      if (rows.length > MAX_IMPORT_ROWS) {
+        throw new ImportValidationError(
+          `Số dòng nhập vượt quá giới hạn cho phép (${MAX_IMPORT_ROWS} dòng).`
+        );
+      }
     } else {
       const formData = await req.formData();
       const file = formData.get('file') as File | null;
@@ -85,8 +103,16 @@ export async function POST(req: NextRequest) {
       if (!file) {
         throw new ImportValidationError('Vui lòng chọn file Excel hoặc CSV');
       }
+      if (file.size === 0 || file.size > MAX_IMPORT_FILE_BYTES) {
+        throw new ImportValidationError('Kích thước tệp vượt quá giới hạn 5 MB.');
+      }
 
       const fileName = file.name.toLowerCase();
+      if (fileName.endsWith('.xls')) {
+        throw new ImportValidationError(
+          'Định dạng .xls cũ không còn được hỗ trợ vì lý do bảo mật. Vui lòng lưu tệp thành .xlsx hoặc .csv rồi nhập lại.'
+        );
+      }
       const arrayBuffer = await file.arrayBuffer();
 
       try {
@@ -95,18 +121,38 @@ export async function POST(req: NextRequest) {
           const parsed = Papa.parse<RawRow>(text, { header: true, skipEmptyLines: true });
           rows = parsed.data;
         } else {
-          const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-          const firstSheet = workbook.SheetNames[0];
-          if (firstSheet) {
-            rows = XLSX.utils.sheet_to_json<RawRow>(workbook.Sheets[firstSheet]);
+          const rowsMatrix = await readSheet(Buffer.from(arrayBuffer));
+          if (rowsMatrix.length > 1) {
+            const headers = rowsMatrix[0].map((cell) => String(cell ?? '').trim());
+            rows = rowsMatrix
+              .slice(1)
+              .filter((row) =>
+                row.some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== '')
+              )
+              .map((row) => {
+                const record: RawRow = {};
+                for (let i = 0; i < headers.length; i += 1) {
+                  const header = headers[i];
+                  if (header) {
+                    record[header] = formatExcelCell(row[i]);
+                  }
+                }
+                return record;
+              });
           }
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof ImportValidationError) throw err;
         throw new ImportValidationError('Không thể đọc file Excel/CSV. Kiểm tra lại định dạng tệp.');
       }
 
       if (rows.length === 0) {
         throw new ImportValidationError('File không có dữ liệu hợp lệ');
+      }
+      if (rows.length > MAX_IMPORT_ROWS) {
+        throw new ImportValidationError(
+          `Số dòng trong tệp vượt quá giới hạn cho phép (${MAX_IMPORT_ROWS} dòng).`
+        );
       }
     }
 

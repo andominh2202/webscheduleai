@@ -7,12 +7,13 @@
     "dev:turbo": "next dev --turbopack",
     "build": "npx prisma generate && next build",
     "start": "next start -H 0.0.0.0 -p 3000",
-    "start:server": "NODE_OPTIONS=\"--max-old-space-size=1024\" next start -H 0.0.0.0 -p 3000",
+    "start:server": "NODE_ENV=production NODE_OPTIONS=\"--max-old-space-size=1024\" next start -H 0.0.0.0 -p 3000",
     "lint": "next lint",
     "test:import": "tsx scripts/verify-import-logic.ts",
     "test:exam-ocr": "tsx scripts/verify-exam-ocr.ts",
     "test:gpa": "tsx scripts/verify-gpa-logic.ts",
     "test:validation": "tsx scripts/verify-validation-logic.ts",
+    "test:security": "tsx scripts/verify-security-logic.ts",
     "typecheck": "tsc --noEmit",
     "cap:sync": "cap sync",
     "cap:android": "cap open android",
@@ -73,9 +74,10 @@
     "react-day-picker": "^9.4.0",
     "react-dom": "^19.0.0",
     "react-hook-form": "^7.53.0",
+    "read-excel-file": "^9.3.32",
     "sonner": "^1.7.0",
     "tailwind-merge": "^2.6.0",
-    "xlsx": "^0.18.5",
+    "write-excel-file": "^4.1.23",
     "zod": "^3.24.0",
     "zustand": "^5.0.0"
   },
@@ -94,8 +96,5 @@
     "tailwindcss": "^3.4.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"
-  },
-  "optionalDependencies": {
-    "@next/swc-win32-x64-msvc": "^15.5.29"
   }
 }

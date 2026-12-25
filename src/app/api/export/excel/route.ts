@@ -1,11 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
-import * as XLSX from 'xlsx';
+import writeXlsxFile, { type Row } from 'write-excel-file/node';
 import Papa from 'papaparse';
 import { prisma } from '@/lib/prisma';
 import { getActiveSemester, requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { toVnDateString } from '@/lib/timezone';
 import { getDayName } from '@/lib/utils';
+
+const EXCEL_HEADERS = [
+  'Tên môn học',
+  'Mã học phần',
+  'Giảng viên',
+  'Số tín chỉ',
+  'Thứ',
+  'Tên thứ',
+  'Giờ bắt đầu',
+  'Giờ kết thúc',
+  'Tiết bắt đầu',
+  'Số tiết',
+  'Phòng học',
+  'Địa điểm',
+  'Từ ngày',
+  'Đến ngày',
+  'Loại tuần',
+  'Màu sắc',
+] as const;
 
 export async function GET(req: NextRequest) {
   try {
@@ -61,25 +80,47 @@ export async function GET(req: NextRequest) {
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="thoikhoabieu.csv"',
+          'Cache-Control': 'private, no-store',
         },
       });
     }
 
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'ThoiKhoaBieu');
-    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+    const sheetData: Row[] = [
+      EXCEL_HEADERS.map((header) => header),
+      ...schedules.map((s): Row => [
+        s.course.name,
+        s.course.courseCode,
+        s.course.instructor || '',
+        s.course.credits ?? null,
+        s.dayOfWeek,
+        getDayName(s.dayOfWeek),
+        s.startTime,
+        s.endTime,
+        s.startPeriod ?? null,
+        s.numPeriods ?? null,
+        s.room || '',
+        s.location || '',
+        toVnDateString(s.startDate),
+        toVnDateString(s.endDate),
+        s.weekType,
+        s.course.color,
+      ]),
+    ];
 
-    return new NextResponse(buffer, {
+    const buffer = await writeXlsxFile(sheetData, {
+      sheet: 'ThoiKhoaBieu',
+    }).toBuffer();
+
+    return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         'Content-Disposition': 'attachment; filename="thoikhoabieu.xlsx"',
+        'Cache-Control': 'private, no-store',
       },
     });
   } catch (error) {
     return handleApiError(error, 'Không thể xuất thời khóa biểu');
   }
 }
-

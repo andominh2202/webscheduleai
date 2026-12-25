@@ -23,8 +23,10 @@
                 android:id="@+id/widget_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="WebSchedule"
-                android:textColor="#2563EB"
+                android:textColor="@color/widget_title"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -32,8 +34,10 @@
                 android:id="@+id/widget_subtitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="Lịch học hôm nay"
-                android:textColor="#64748B"
+                android:textColor="@color/widget_subtitle"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -41,26 +45,35 @@
             android:id="@+id/widget_refresh"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="#EFF6FF"
+            android:background="@drawable/widget_refresh_bg"
             android:paddingLeft="10dp"
             android:paddingTop="4dp"
             android:paddingRight="10dp"
             android:paddingBottom="4dp"
             android:text="Làm mới"
-            android:textColor="#2563EB"
+            android:textColor="@color/widget_refresh_text"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
+        android:background="@color/widget_divider"
+        android:contentDescription="@null" />
 
     <TextView
         android:id="@+id/widget_body"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="10dp"
         android:layout_weight="1"
+        android:ellipsize="end"
         android:lineSpacingExtra="4dp"
+        android:maxLines="6"
         android:text="Đang tải lịch học..."
-        android:textColor="#0F172A"
+        android:textColor="@color/widget_body"
         android:textSize="12.5sp" />
 
     <TextView
@@ -68,7 +81,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
+        android:ellipsize="end"
+        android:maxLines="1"
         android:text="Chạm để mở WebSchedule"
-        android:textColor="#94A3B8"
+        android:textColor="@color/widget_footer"
         android:textSize="10.5sp" />
 </LinearLayout>

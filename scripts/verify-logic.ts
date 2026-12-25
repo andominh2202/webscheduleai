@@ -4,6 +4,7 @@ import {
   generateSessions,
 } from '../src/lib/api-helpers';
 import { parseVnDate, toVnDateString } from '../src/lib/timezone';
+import { hashPassword } from '../src/lib/password';
 
 const prisma = new PrismaClient();
 
@@ -19,7 +20,7 @@ async function runTests() {
 
   const testEmail = `test-verify-${Date.now()}@webschedule.vn`;
   const user = await prisma.user.create({
-    data: { email: testEmail, name: 'Test Verify', password: 'test' },
+    data: { email: testEmail, name: 'Test Verify', password: await hashPassword('TestVerify123!') },
   });
 
   try {

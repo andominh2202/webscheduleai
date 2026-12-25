@@ -145,8 +145,8 @@ export default function LoginPage() {
       toast.error(msg);
       return;
     }
-    if (regPassword.length < 6) {
-      const msg = 'Mật khẩu phải có ít nhất 6 ký tự.';
+    if (regPassword.length < 8) {
+      const msg = 'Mật khẩu phải có ít nhất 8 ký tự.';
       setRegError(msg);
       toast.error(msg);
       return;
@@ -445,7 +445,7 @@ export default function LoginPage() {
                             id="reg-password"
                             type={showRegPassword ? 'text' : 'password'}
                             autoComplete="new-password"
-                            placeholder="Tối thiểu 6 ký tự"
+                            placeholder="Tối thiểu 8 ký tự"
                             className="pr-10"
                             value={regPassword}
                             onChange={(e) => setRegPassword(e.target.value)}

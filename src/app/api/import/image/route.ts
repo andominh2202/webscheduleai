@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-helpers';
+import { detectImageMime } from '@/lib/image-validation';
+import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 import { handleApiError } from '@/lib/route-error';
 import {
   isValidDateRange,
@@ -42,7 +44,15 @@ const EXAM_PROMPT = VIETNAMESE_EXAM_OCR_PROMPT;
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth();
+    const userId = await requireAuth();
+    const rl = checkRateLimit(`ocr:user:${userId}`, 10, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return rateLimitResponse(
+        rl.retryAfterSeconds,
+        'Bạn đã quét OCR quá nhiều lần. Vui lòng thử lại sau ít phút.'
+      );
+    }
+
     const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
@@ -66,25 +76,37 @@ export async function POST(req: NextRequest) {
     }
 
     let totalSize = 0;
+    const encodedImages: Array<{ type: 'image_url'; image_url: { url: string } }> = [];
     for (const f of rawFiles) {
-      if (!f.type.startsWith('image/') || f.size > 5 * 1024 * 1024) {
-        return NextResponse.json({ error: 'Mỗi ảnh phải là PNG/JPEG/WebP và nhỏ hơn 5 MB.' }, { status: 400 });
+      if (f.size === 0 || f.size > 5 * 1024 * 1024) {
+        return NextResponse.json(
+          { error: 'Ảnh không hợp lệ. Chỉ chấp nhận tệp PNG, JPEG hoặc WebP thực sự (≤ 5 MB).' },
+          { status: 400 }
+        );
       }
       totalSize += f.size;
+      if (totalSize > 20 * 1024 * 1024) {
+        return NextResponse.json({ error: 'Tổng dung lượng các ảnh vượt quá 20 MB.' }, { status: 400 });
+      }
+      const bytes = Buffer.from(await f.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024) {
+        return NextResponse.json(
+          { error: 'Ảnh không hợp lệ. Chỉ chấp nhận tệp PNG, JPEG hoặc WebP thực sự (≤ 5 MB).' },
+          { status: 400 }
+        );
+      }
+      const detectedMime = detectImageMime(bytes);
+      if (!detectedMime) {
+        return NextResponse.json(
+          { error: 'Ảnh không hợp lệ. Chỉ chấp nhận tệp PNG, JPEG hoặc WebP thực sự (≤ 5 MB).' },
+          { status: 400 }
+        );
+      }
+      encodedImages.push({
+        type: 'image_url',
+        image_url: { url: `data:${detectedMime};base64,${bytes.toString('base64')}` },
+      });
     }
-    if (totalSize > 20 * 1024 * 1024) {
-      return NextResponse.json({ error: 'Tổng dung lượng các ảnh vượt quá 20 MB.' }, { status: 400 });
-    }
-
-    const encodedImages = await Promise.all(
-      rawFiles.map(async (f) => {
-        const bytes = Buffer.from(await f.arrayBuffer());
-        return {
-          type: 'image_url' as const,
-          image_url: { url: `data:${f.type};base64,${bytes.toString('base64')}` },
-        };
-      })
-    );
     const multiImageInstruction =
       mode === 'schedule' && rawFiles.length > 1
         ? ` Người dùng gửi ${rawFiles.length} ảnh cùng lúc (ví dụ: 1 ảnh lưới TKB tuần có Thứ/Giờ/Phòng và 1 ảnh bảng danh sách học phần có Từ ngày/Đến ngày/Tuần học/Tín chỉ). Hãy đối chiếu theo Mã học phần và Tên môn học để GỘP đầy đủ thông tin từ tất cả các ảnh vào cùng từng buổi học (đủ Thứ, Ca/Giờ, Phòng, Từ ngày, Đến ngày, Tuần học). Không tạo dòng riêng chỉ có ngày nếu môn đó đã có lịch ở ảnh khác.`

@@ -1270,7 +1270,7 @@ export function ScheduleImportDialog({
           {importModalTab === 'excel' && (
             <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
               <div className="space-y-1">
-                <p className="text-sm font-semibold">Nhập từ tệp Excel (.xlsx, .xls) hoặc CSV</p>
+                <p className="text-sm font-semibold">Nhập từ tệp Excel (.xlsx) hoặc CSV</p>
                 <p className="text-xs text-muted-foreground">
                   Tải lên tệp bảng tính chứa danh sách môn học và lịch học để tạo hàng loạt.
                 </p>
@@ -1278,7 +1278,7 @@ export function ScheduleImportDialog({
               <input
                 ref={excelInputRef}
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.csv"
                 aria-label="Chọn tệp Excel hoặc CSV"
                 className="block w-full text-xs sm:text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground"
                 onChange={(event) => {

@@ -1,13 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import ical from 'ical-generator';
 import { prisma } from '@/lib/prisma';
+import { checkRateLimit, getClientIp, rateLimitResponse } from '@/lib/rate-limit';
 import { toVnDateString, VN_TIMEZONE } from '@/lib/timezone';
 import { parseGradingBreakdown } from '@/lib/utils';
 
 type RouteContext = { params: Promise<{ token: string }> };
 
-export async function GET(_req: NextRequest, context: RouteContext) {
+export async function GET(req: NextRequest, context: RouteContext) {
   try {
+    const rl = checkRateLimit(`public:feed:${getClientIp(req)}`, 60, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return rateLimitResponse(
+        rl.retryAfterSeconds,
+        'Quá nhiều yêu cầu tải lịch. Vui lòng thử lại sau.'
+      );
+    }
+
     const { token } = await context.params;
     const cleanToken = token.replace(/\.ics$/i, '').trim();
 
@@ -93,7 +102,9 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       status: 200,
       headers: {
         'Content-Type': 'text/calendar; charset=utf-8',
-        'Cache-Control': 'public, max-age=300',
+        'Cache-Control': 'private, no-store, max-age=0',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex, nofollow',
       },
     });
   } catch (error) {

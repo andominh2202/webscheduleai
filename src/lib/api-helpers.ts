@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { auth } from '@/lib/auth';
+import { getCachedUserAuth } from '@/lib/auth-cache';
 import { prisma } from '@/lib/prisma';
 import {
   addVnDays,
@@ -21,11 +22,8 @@ export async function getAuthUserId(): Promise<string | null> {
   const userId = session?.user?.id;
   if (!userId) return null;
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true },
-  });
-  return user?.id ?? null;
+  const state = await getCachedUserAuth(userId);
+  return state.exists ? userId : null;
 }
 
 export async function requireAuth(): Promise<string> {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthUserId } from '@/lib/api-helpers';
+import { checkRateLimit, getClientIp, rateLimitResponse } from '@/lib/rate-limit';
 import { getVnDayBounds, getVnNowHHMM, toVnDateString } from '@/lib/timezone';
 
 export async function GET(req: NextRequest) {
@@ -10,6 +11,13 @@ export async function GET(req: NextRequest) {
 
     let user: { id: string; name: string | null; email: string } | null = null;
     if (token) {
+      const rl = checkRateLimit(`public:feed:${getClientIp(req)}`, 60, 5 * 60 * 1000);
+      if (!rl.allowed) {
+        return rateLimitResponse(
+          rl.retryAfterSeconds,
+          'Quá nhiều yêu cầu tải widget. Vui lòng thử lại sau.'
+        );
+      }
       user = await prisma.user.findUnique({
         where: { calendarToken: token },
         select: { id: true, name: true, email: true },
@@ -84,14 +92,23 @@ export async function GET(req: NextRequest) {
         return false;
       }) || null;
 
-    return NextResponse.json({
-      userName: user.name || user.email,
-      today: todayKey,
-      todaySessions,
-      nextSession,
-      pendingAssignments,
-      upcomingExams,
-    });
+    return NextResponse.json(
+      {
+        userName: user.name || user.email,
+        today: todayKey,
+        todaySessions,
+        nextSession,
+        pendingAssignments,
+        upcomingExams,
+      },
+      {
+        headers: {
+          'Cache-Control': 'private, no-store, max-age=0',
+          'Referrer-Policy': 'no-referrer',
+          'X-Robots-Tag': 'noindex, nofollow',
+        },
+      }
+    );
   } catch (error) {
     console.error('[Widget API Error]', error);
     return NextResponse.json({ error: 'Lỗi máy chủ' }, { status: 500 });

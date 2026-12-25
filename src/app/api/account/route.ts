@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { hashPassword, verifyPassword } from '@/lib/password';
+import { invalidateUserAuthCache } from '@/lib/auth-cache';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-helpers';
@@ -9,7 +10,11 @@ import { handleApiError } from '@/lib/route-error';
 const updateAccountSchema = z.object({
   name: z.string().trim().min(2, 'Tên phải có ít nhất 2 ký tự').optional(),
   currentPassword: z.string().optional(),
-  newPassword: z.string().min(6, 'Mật khẩu mới ít nhất 6 ký tự').optional(),
+  newPassword: z
+    .string()
+    .min(8, 'Mật khẩu mới ít nhất 8 ký tự')
+    .max(128, 'Mật khẩu tối đa 128 ký tự')
+    .optional(),
   regenerateCalendarToken: z.boolean().optional(),
 });
 
@@ -60,7 +65,11 @@ export async function PUT(req: NextRequest) {
     }
 
     if (parsed.newPassword) {
-      if (existing.password && !(await verifyPassword(parsed.currentPassword || '', existing.password)).valid) {
+      // OAuth-only accounts (!existing.password) are intentionally allowed to set an initial password without currentPassword.
+      if (
+        existing.password &&
+        !(await verifyPassword(parsed.currentPassword || '', existing.password)).valid
+      ) {
         return NextResponse.json(
           { error: 'Mật khẩu hiện tại không đúng' },
           { status: 400 }
@@ -80,9 +89,15 @@ export async function PUT(req: NextRequest) {
       select: { id: true, name: true, email: true, username: true, calendarToken: true },
     });
 
-    return NextResponse.json(updated);
+    if (parsed.newPassword) {
+      invalidateUserAuthCache(userId);
+    }
+
+    return NextResponse.json({
+      ...updated,
+      passwordChanged: Boolean(parsed.newPassword),
+    });
   } catch (error) {
     return handleApiError(error, 'Không thể cập nhật tài khoản');
   }
 }
-

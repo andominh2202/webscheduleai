@@ -1,4 +1,4 @@
-import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
 const scrypt = promisify(scryptCallback);
@@ -11,19 +11,27 @@ export async function hashPassword(password: string): Promise<string> {
   return `${PREFIX}$${salt}$${key.toString('hex')}`;
 }
 
-export async function verifyPassword(password: string, stored: string | null): Promise<{ valid: boolean; legacy: boolean }> {
-  if (!stored) return { valid: false, legacy: false };
-  if (stored.startsWith(`${PREFIX}$`)) {
-    const parts = stored.split('$');
-    if (parts.length !== 3 || !/^[0-9a-f]{32}$/.test(parts[1]) || !/^[0-9a-f]{128}$/.test(parts[2])) {
-      return { valid: false, legacy: false };
-    }
-    const expected = Buffer.from(parts[2], 'hex');
-    const actual = (await scrypt(password, parts[1], KEY_LENGTH)) as Buffer;
-    return { valid: timingSafeEqual(expected, actual), legacy: false };
+export async function verifyPassword(
+  password: string,
+  stored: string | null
+): Promise<{ valid: boolean; legacy: boolean }> {
+  if (!stored || !stored.startsWith(`${PREFIX}$`)) {
+    return { valid: false, legacy: false };
   }
-  // Compatibility for existing plaintext passwords. Upgrade after successful authentication.
-  const actual = Buffer.from(password);
-  const expected = Buffer.from(stored);
-  return { valid: actual.length === expected.length && timingSafeEqual(actual, expected), legacy: true };
+  const parts = stored.split('$');
+  if (
+    parts.length !== 3 ||
+    !/^[0-9a-f]{32}$/.test(parts[1]) ||
+    !/^[0-9a-f]{128}$/.test(parts[2])
+  ) {
+    return { valid: false, legacy: false };
+  }
+  const expected = Buffer.from(parts[2], 'hex');
+  const actual = (await scrypt(password, parts[1], KEY_LENGTH)) as Buffer;
+  return { valid: timingSafeEqual(expected, actual), legacy: false };
+}
+
+export function getPasswordFingerprint(storedHash: string | null | undefined): string | null {
+  if (!storedHash) return null;
+  return createHash('sha256').update(storedHash).digest('hex').slice(0, 16);
 }
