@@ -18,7 +18,14 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { cn, formatGradingRatio, getDayName, parseGradingBreakdown } from '@/lib/utils';
+import {
+  GRADING_SCHEMES,
+  cn,
+  detectGradingScheme,
+  formatGradingRatio,
+  getDayName,
+  parseGradingBreakdown,
+} from '@/lib/utils';
 import { getCached, invalidateCache, setCached } from '@/lib/client-cache';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -555,17 +562,24 @@ function CoursesPageContent() {
                         )}
 
                         {grades.length > 0 && (() => {
+                          const schemeKey = detectGradingScheme(course.gradingBreakdown);
                           const ratio = formatGradingRatio(course.gradingBreakdown);
+                          const schemeInfo = schemeKey ? GRADING_SCHEMES[schemeKey] : null;
                           return (
                             <div className="space-y-1.5 pt-0.5">
                               {ratio && (
-                                <div className="flex items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <Badge
                                     variant="secondary"
                                     className="text-[10px] font-semibold tabular-nums shrink-0"
                                   >
                                     Cơ cấu {ratio}
                                   </Badge>
+                                  {schemeInfo && (
+                                    <span className="text-[10px] text-muted-foreground tabular-nums">
+                                      ĐQT {schemeInfo.processWeight}% • CK {schemeInfo.finalWeight}%
+                                    </span>
+                                  )}
                                 </div>
                               )}
                               <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-muted">

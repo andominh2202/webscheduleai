@@ -104,11 +104,20 @@ export interface GradingComponent {
 
 export type GradingSchemeKey = '4-6' | '5-5';
 
+export interface GradingPreset {
+  id: string;
+  label: string;
+  items: readonly GradingComponent[];
+}
+
 export interface GradingSchemeOption {
   key: GradingSchemeKey;
   ratioLabel: '4:6' | '5:5';
   description: string;
+  processWeight: 40 | 50;
+  finalWeight: 60 | 50;
   components: readonly GradingComponent[];
+  presets: readonly GradingPreset[];
 }
 
 export const GRADING_SCHEMES: Record<GradingSchemeKey, GradingSchemeOption> = {
@@ -116,21 +125,77 @@ export const GRADING_SCHEMES: Record<GradingSchemeKey, GradingSchemeOption> = {
     key: '4-6',
     ratioLabel: '4:6',
     description: '40% Quá trình • 60% Cuối kỳ',
+    processWeight: 40,
+    finalWeight: 60,
     components: [
       { label: 'Quá trình', weight: 40 },
       { label: 'Cuối kỳ', weight: 60 },
+    ],
+    presets: [
+      {
+        id: '10-30',
+        label: '10-30',
+        items: [
+          { label: 'Chuyên cần', weight: 10 },
+          { label: 'Kiểm tra / GK', weight: 30 },
+        ],
+      },
+      {
+        id: '10-15-15',
+        label: '10-15-15',
+        items: [
+          { label: 'Chuyên cần', weight: 10 },
+          { label: 'Bài tập lớn', weight: 15 },
+          { label: 'Giữa kỳ', weight: 15 },
+        ],
+      },
+      {
+        id: '40',
+        label: 'Gộp 40%',
+        items: [{ label: 'Quá trình', weight: 40 }],
+      },
     ],
   },
   '5-5': {
     key: '5-5',
     ratioLabel: '5:5',
     description: '50% Quá trình • 50% Cuối kỳ',
+    processWeight: 50,
+    finalWeight: 50,
     components: [
       { label: 'Quá trình', weight: 50 },
       { label: 'Cuối kỳ', weight: 50 },
     ],
+    presets: [
+      {
+        id: '10-40',
+        label: '10-40',
+        items: [
+          { label: 'Chuyên cần', weight: 10 },
+          { label: 'Kiểm tra / GK', weight: 40 },
+        ],
+      },
+      {
+        id: '10-20-20',
+        label: '10-20-20',
+        items: [
+          { label: 'Chuyên cần', weight: 10 },
+          { label: 'Bài tập lớn', weight: 20 },
+          { label: 'Giữa kỳ', weight: 20 },
+        ],
+      },
+      {
+        id: '50',
+        label: 'Gộp 50%',
+        items: [{ label: 'Quá trình', weight: 50 }],
+      },
+    ],
   },
 };
+
+export function isFinalExamLabel(label: string): boolean {
+  return /cuối\s*kỳ|final|\bck\b/i.test(label.trim());
+}
 
 export function parseGradingBreakdown(raw?: string | null): GradingComponent[] {
   if (!raw || !raw.trim()) return [];
@@ -168,11 +233,102 @@ export function detectGradingScheme(raw?: string | null): GradingSchemeKey | nul
   }
 
   const finalComponent =
-    grades.find((g) => /cuối\s*kỳ|final/i.test(g.label)) ?? grades[grades.length - 1];
+    grades.find((g) => isFinalExamLabel(g.label)) ?? grades[grades.length - 1];
   if (finalComponent && finalComponent.weight === 50) {
     return '5-5';
   }
   return '4-6';
+}
+
+export function extractProcessComponents(
+  raw?: string | null,
+  fallbackScheme: GradingSchemeKey = '4-6'
+): GradingComponent[] {
+  const grades = parseGradingBreakdown(raw);
+  if (grades.length === 0) {
+    return [{ label: 'Quá trình', weight: GRADING_SCHEMES[fallbackScheme].processWeight }];
+  }
+
+  let finalIdx = grades.findIndex((g) => isFinalExamLabel(g.label));
+  if (finalIdx === -1 && grades.length >= 2) {
+    finalIdx = grades.length - 1;
+  }
+
+  const processItems = grades
+    .filter((_g, idx) => idx !== finalIdx)
+    .map((g) => ({
+      label: g.label.trim(),
+      weight: Math.max(0, Math.round(Number(g.weight) || 0)),
+    }));
+
+  if (processItems.length === 0) {
+    const scheme = detectGradingScheme(raw) ?? fallbackScheme;
+    return [{ label: 'Quá trình', weight: GRADING_SCHEMES[scheme].processWeight }];
+  }
+
+  return processItems;
+}
+
+export function buildGradingBreakdown(
+  scheme: GradingSchemeKey,
+  processItems: readonly GradingComponent[]
+): GradingComponent[] {
+  const validProcess = processItems
+    .filter((item) => item.label.trim().length > 0 && item.weight > 0)
+    .map((item) => ({
+      label: item.label.trim(),
+      weight: Math.round(Number(item.weight) || 0),
+    }));
+
+  return [
+    ...validProcess,
+    { label: 'Cuối kỳ', weight: GRADING_SCHEMES[scheme].finalWeight },
+  ];
+}
+
+export function normalizeAndValidateGradingBreakdown(
+  raw?: string | null
+): { value: string | null; error?: string } {
+  if (!raw || !raw.trim()) return { value: null };
+
+  const scheme = detectGradingScheme(raw);
+  if (!scheme) {
+    return {
+      value: null,
+      error: 'Cơ cấu điểm chỉ hỗ trợ tỷ lệ 4:6 hoặc 5:5',
+    };
+  }
+
+  const schemeOption = GRADING_SCHEMES[scheme];
+  const targetProcess = schemeOption.processWeight;
+  const finalWeight = schemeOption.finalWeight;
+
+  const extracted = extractProcessComponents(raw, scheme);
+  const validProcess = extracted
+    .filter((item) => item.label.trim().length > 0 && item.weight > 0)
+    .map((item) => ({
+      label: item.label.trim(),
+      weight: Math.round(Number(item.weight) || 0),
+    }));
+
+  if (validProcess.length === 0) {
+    return { value: serializeGradingScheme(scheme) };
+  }
+
+  const sum = validProcess.reduce((acc, item) => acc + item.weight, 0);
+  if (sum !== targetProcess) {
+    return {
+      value: null,
+      error: `Tổng các cột điểm quá trình phải bằng ${targetProcess}% cho cơ cấu ${schemeOption.ratioLabel} (hiện tại ${sum}%)`,
+    };
+  }
+
+  return {
+    value: JSON.stringify([
+      ...validProcess,
+      { label: 'Cuối kỳ', weight: finalWeight },
+    ]),
+  };
 }
 
 export function serializeGradingScheme(key: GradingSchemeKey): string {

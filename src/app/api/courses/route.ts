@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getActiveSemester, requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
-import { detectGradingScheme, serializeGradingScheme } from '@/lib/utils';
+import { normalizeAndValidateGradingBreakdown } from '@/lib/utils';
 import { courseSchema } from '@/lib/validations';
 
 export async function GET(req: NextRequest) {
@@ -57,7 +57,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Học kỳ không tồn tại' }, { status: 404 });
     }
 
-    const normalizedGradingScheme = detectGradingScheme(parsed.gradingBreakdown);
+    const gradingResult = normalizeAndValidateGradingBreakdown(parsed.gradingBreakdown);
+    if (gradingResult.error) {
+      return NextResponse.json({ error: gradingResult.error }, { status: 400 });
+    }
     const course = await prisma.course.create({
       data: {
         name: parsed.name.trim(),
@@ -71,9 +74,7 @@ export async function POST(req: NextRequest) {
         majorAssignmentNote: parsed.majorAssignmentNote?.trim() || null,
         examFormat: parsed.examFormat?.trim() || null,
         examNotes: parsed.examNotes?.trim() || null,
-        gradingBreakdown: normalizedGradingScheme
-          ? serializeGradingScheme(normalizedGradingScheme)
-          : null,
+        gradingBreakdown: gradingResult.value,
         userId,
       },
       include: {

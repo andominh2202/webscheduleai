@@ -18,11 +18,13 @@ import {
   COURSE_COLORS,
   EXAM_FORMAT_OPTIONS,
   GRADING_SCHEMES,
+  type GradingComponent,
   type GradingSchemeKey,
+  buildGradingBreakdown,
   cn,
   detectGradingScheme,
+  extractProcessComponents,
   getDayName,
-  serializeGradingScheme,
 } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
@@ -102,6 +104,8 @@ export interface CourseItem {
 }
 
 const GRADING_SCHEME_LIST = [GRADING_SCHEMES['4-6'], GRADING_SCHEMES['5-5']] as const;
+const PROCESS_PALETTE = ['#3b82f6', '#0ea5e9', '#8b5cf6', '#f59e0b', '#ec4899'];
+const FINAL_COLOR = '#10b981';
 
 const scheduleEntrySchema = z
   .object({
@@ -208,6 +212,10 @@ export function CourseFormDialog({
   const wasOpenRef = React.useRef(false);
   const activeCourseIdRef = React.useRef<string | null>(null);
   const [gradingScheme, setGradingScheme] = React.useState<GradingSchemeKey>('4-6');
+  const [processItems, setProcessItems] = React.useState<GradingComponent[]>(() =>
+    GRADING_SCHEMES['4-6'].presets[0].items.map((x) => ({ ...x }))
+  );
+  const [gradingError, setGradingError] = React.useState<string | null>(null);
 
   const activeSemester = React.useMemo(
     () => semesters.find((s) => s.isActive) || semesters[0],
@@ -314,7 +322,10 @@ export function CourseFormDialog({
         schedules: mappedSchedules,
       });
 
-      setGradingScheme(detectGradingScheme(course.gradingBreakdown) ?? '4-6');
+      const detected = detectGradingScheme(course.gradingBreakdown) ?? '4-6';
+      setGradingScheme(detected);
+      setProcessItems(extractProcessComponents(course.gradingBreakdown, detected));
+      setGradingError(null);
 
       if (!course.schedules) {
         setLoadingSchedules(true);
@@ -371,6 +382,8 @@ export function CourseFormDialog({
         schedules: [],
       });
       setGradingScheme('4-6');
+      setProcessItems(GRADING_SCHEMES['4-6'].presets[0].items.map((x) => ({ ...x })));
+      setGradingError(null);
     }
   }, [open, course, activeSemester, watchedSemesterId, setValue, reset, replace]);
 
@@ -434,7 +447,79 @@ export function CourseFormDialog({
     });
   };
 
+  const currentScheme = GRADING_SCHEMES[gradingScheme];
+  const targetProcessWeight = currentScheme.processWeight;
+  const finalWeight = currentScheme.finalWeight;
+  const processTotal = React.useMemo(
+    () => processItems.reduce((sum, item) => sum + (Number(item.weight) || 0), 0),
+    [processItems]
+  );
+  const processDiff = targetProcessWeight - processTotal;
+
+  const handleSchemeChange = (nextScheme: GradingSchemeKey) => {
+    if (nextScheme === gradingScheme) return;
+    const nextTarget = GRADING_SCHEMES[nextScheme].processWeight;
+    const delta = nextTarget - processTotal;
+    setGradingScheme(nextScheme);
+    setGradingError(null);
+
+    setProcessItems((prev) => {
+      if (prev.length === 1) {
+        return [{ ...prev[0], weight: nextTarget }];
+      }
+      if (processTotal === targetProcessWeight) {
+        const last = prev[prev.length - 1];
+        if (last && last.weight + delta >= 5) {
+          return prev.map((item, idx) =>
+            idx === prev.length - 1 ? { ...item, weight: item.weight + delta } : item
+          );
+        }
+        return GRADING_SCHEMES[nextScheme].presets[0].items.map((x) => ({ ...x }));
+      }
+      return prev;
+    });
+  };
+
+  const handleBalanceProcessWeights = () => {
+    setGradingError(null);
+    setProcessItems((prev) => {
+      if (prev.length === 0) {
+        return GRADING_SCHEMES[gradingScheme].presets[0].items.map((x) => ({ ...x }));
+      }
+      const last = prev[prev.length - 1];
+      const nextLastWeight = (Number(last.weight) || 0) + processDiff;
+      if (nextLastWeight > 0 && nextLastWeight <= targetProcessWeight) {
+        return prev.map((item, idx) =>
+          idx === prev.length - 1 ? { ...item, weight: nextLastWeight } : item
+        );
+      }
+      return GRADING_SCHEMES[gradingScheme].presets[0].items.map((x) => ({ ...x }));
+    });
+  };
+
   const onSubmit = async (values: CourseFormValues) => {
+    const hasUnnamedWeight = processItems.some(
+      (item) => !item.label.trim() && (Number(item.weight) || 0) > 0
+    );
+    if (hasUnnamedWeight) {
+      const msg = 'Vui lòng nhập tên cho tất cả các cột điểm quá trình có trọng số > 0';
+      setGradingError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    const validProcess = processItems.filter(
+      (item) => item.label.trim().length > 0 && (Number(item.weight) || 0) > 0
+    );
+    const validSum = validProcess.reduce((sum, item) => sum + (Number(item.weight) || 0), 0);
+    if (validProcess.length === 0 || validSum !== targetProcessWeight) {
+      const msg = `Tổng điểm quá trình phải bằng ${targetProcessWeight}% cho cơ cấu ${currentScheme.ratioLabel} (hiện tại ${validSum}%)`;
+      setGradingError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    setGradingError(null);
     setSubmitting(true);
     setConflictWarnings([]);
 
@@ -451,7 +536,7 @@ export function CourseFormDialog({
         majorAssignmentNote: values.majorAssignmentNote?.trim() || undefined,
         examFormat: values.examFormat?.trim() || undefined,
         examNotes: values.examNotes?.trim() || undefined,
-        gradingBreakdown: serializeGradingScheme(gradingScheme),
+        gradingBreakdown: JSON.stringify(buildGradingBreakdown(gradingScheme, validProcess)),
       };
 
       const effectiveCourseId = course?.id || savedCourseIdRef.current;
@@ -832,18 +917,18 @@ export function CourseFormDialog({
               </div>
             </div>
 
-            {/* Grading Breakdown (4:6 or 5:5 only) */}
+            {/* Grading Breakdown (4:6 or 5:5 with customizable ĐQT sub-components) */}
             <fieldset className="space-y-3 rounded-xl border p-3.5 bg-muted/25">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <legend className="sr-only">Cơ cấu điểm</legend>
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-semibold">Cơ cấu điểm</span>
                   <Badge variant="default" className="text-[10px] tabular-nums">
-                    {GRADING_SCHEMES[gradingScheme].ratioLabel}
+                    {currentScheme.ratioLabel}
                   </Badge>
                 </div>
                 <span className="text-[11px] text-muted-foreground">
-                  Chỉ áp dụng tỷ lệ 4:6 hoặc 5:5
+                  Tỷ lệ 4:6 hoặc 5:5 • Tùy chỉnh chi tiết ĐQT bên dưới
                 </span>
               </div>
 
@@ -854,8 +939,8 @@ export function CourseFormDialog({
               >
                 {GRADING_SCHEME_LIST.map((option) => {
                   const selected = gradingScheme === option.key;
-                  const processWeight = option.components[0]?.weight ?? 40;
-                  const finalWeight = option.components[1]?.weight ?? 60;
+                  const optProcess = option.processWeight;
+                  const optFinal = option.finalWeight;
 
                   return (
                     <label
@@ -873,7 +958,7 @@ export function CourseFormDialog({
                         name="course-grading-scheme"
                         value={option.key}
                         checked={selected}
-                        onChange={() => setGradingScheme(option.key)}
+                        onChange={() => handleSchemeChange(option.key)}
                         className="sr-only"
                       />
                       <div className="flex items-center justify-between gap-2">
@@ -900,18 +985,203 @@ export function CourseFormDialog({
                       <div className="h-2 w-full rounded-full overflow-hidden flex bg-muted">
                         <div
                           className="bg-blue-500 transition-all"
-                          style={{ width: `${processWeight}%` }}
-                          title={`Quá trình: ${processWeight}%`}
+                          style={{ width: `${optProcess}%` }}
+                          title={`Quá trình: ${optProcess}%`}
                         />
                         <div
                           className="bg-emerald-500 transition-all"
-                          style={{ width: `${finalWeight}%` }}
-                          title={`Cuối kỳ: ${finalWeight}%`}
+                          style={{ width: `${optFinal}%` }}
+                          title={`Cuối kỳ: ${optFinal}%`}
                         />
                       </div>
                     </label>
                   );
                 })}
+              </div>
+
+              <Separator />
+
+              {/* Editable ĐQT Sub-components */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-semibold">Thành phần điểm quá trình</span>
+                    <Badge
+                      variant={processDiff === 0 ? 'default' : 'secondary'}
+                      className={cn(
+                        'text-[10px] tabular-nums',
+                        processDiff === 0
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 hover:bg-emerald-500/15'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800 hover:bg-amber-500/15'
+                      )}
+                    >
+                      ĐQT: {processTotal}% / {targetProcessWeight}%
+                      {processDiff > 0
+                        ? ` (thiếu ${processDiff}%)`
+                        : processDiff < 0
+                          ? ` (dư ${Math.abs(processDiff)}%)`
+                          : ''}
+                    </Badge>
+                    {processDiff !== 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={handleBalanceProcessWeights}
+                      >
+                        Cân bằng
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {currentScheme.presets.map((preset) => (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => {
+                          setGradingError(null);
+                          setProcessItems(preset.items.map((x) => ({ ...x })));
+                        }}
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-[11px] gap-1"
+                      onClick={() => {
+                        setGradingError(null);
+                        setProcessItems((prev) => [
+                          ...prev,
+                          { label: '', weight: Math.max(0, processDiff) },
+                        ]);
+                      }}
+                    >
+                      <Plus className="h-3 w-3" />
+                      Thêm mục
+                    </Button>
+                  </div>
+                </div>
+
+                {/* 100% Proportional Stacked Bar */}
+                <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-muted">
+                  {processItems.map((item, i) => {
+                    const w = Math.max(0, Number(item.weight) || 0);
+                    if (w === 0) return null;
+                    return (
+                      <div
+                        key={i}
+                        className="transition-all"
+                        style={{
+                          width: `${Math.min(100, w)}%`,
+                          backgroundColor: PROCESS_PALETTE[i % PROCESS_PALETTE.length],
+                        }}
+                        title={`${item.label || 'Mục ĐQT'}: ${w}%`}
+                      />
+                    );
+                  })}
+                  <div
+                    className="ml-auto transition-all shrink-0"
+                    style={{
+                      width: `${finalWeight}%`,
+                      backgroundColor: FINAL_COLOR,
+                    }}
+                    title={`Cuối kỳ: ${finalWeight}%`}
+                  />
+                </div>
+
+                {/* Editable ĐQT Rows */}
+                <div className="space-y-2">
+                  {processItems.map((item, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: PROCESS_PALETTE[idx % PROCESS_PALETTE.length],
+                        }}
+                      />
+                      <Input
+                        value={item.label}
+                        aria-label={`Tên cột điểm quá trình ${idx + 1}`}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setGradingError(null);
+                          setProcessItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, label: val } : row))
+                          );
+                        }}
+                        placeholder="VD: Chuyên cần, Kiểm tra, Bài tập lớn..."
+                        className="h-8 text-xs flex-1"
+                      />
+                      <div className="flex items-center gap-1 w-24 shrink-0">
+                        <Input
+                          type="number"
+                          min={0}
+                          max={targetProcessWeight}
+                          step={1}
+                          value={item.weight}
+                          aria-label={`Trọng số phần trăm cột điểm quá trình ${idx + 1}`}
+                          onChange={(e) => {
+                            const rawNum = Math.round(Number(e.target.value) || 0);
+                            const val = Math.max(0, Math.min(targetProcessWeight, rawNum));
+                            setGradingError(null);
+                            setProcessItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, weight: val } : row))
+                            );
+                          }}
+                          className="h-8 text-xs text-right tabular-nums"
+                        />
+                        <span className="text-xs text-muted-foreground">%</span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={processItems.length <= 1}
+                        className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0 disabled:opacity-35"
+                        aria-label={`Xóa cột điểm ${item.label || idx + 1}`}
+                        onClick={() => {
+                          setGradingError(null);
+                          setProcessItems((prev) => prev.filter((_, i) => i !== idx));
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+
+                  {/* Locked Final Exam Row */}
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed bg-background/70 px-2.5 py-1.5 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: FINAL_COLOR }}
+                      />
+                      <span className="font-medium text-foreground">Cuối kỳ</span>
+                      <Badge variant="outline" className="text-[10px] font-normal px-1.5 py-0">
+                        Cố định
+                      </Badge>
+                    </div>
+                    <span className="font-semibold tabular-nums text-foreground pr-10">
+                      {finalWeight}%
+                    </span>
+                  </div>
+                </div>
+
+                {gradingError && (
+                  <p role="alert" className="text-xs font-medium text-destructive">
+                    {gradingError}
+                  </p>
+                )}
               </div>
             </fieldset>
           </div>
