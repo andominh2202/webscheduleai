@@ -25,15 +25,31 @@ import {
   ChevronDown,
   ChevronUp,
   GraduationCap,
+  LayoutTemplate,
+  History,
+  Download,
+  Maximize2,
+  Minimize2,
+  Save,
+  ArrowDownToLine,
 } from 'lucide-react';
 import {
   cn,
   formatDate,
   formatShortDate,
+  formatGradingRatio,
   parseGradingBreakdown,
   PRIORITY_COLORS,
   PRIORITY_LABELS,
 } from '@/lib/utils';
+import {
+  NOTE_TEMPLATES,
+  buildSessionMarkdownExport,
+  getNoteStats,
+  htmlToMarkdown,
+  htmlToPlainText,
+  sanitizeMarkdownFilename,
+} from '@/lib/notes-utils';
 import { toVnDateString } from '@/lib/timezone';
 import { dedupeRequest } from '@/lib/client-cache';
 import { Button } from '@/components/ui/button';
@@ -197,20 +213,13 @@ function normalizeExternalUrl(url?: string | null): string | null {
   }
 }
 
-function stripHtml(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
-    .replace(/<\/li>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
 interface SessionNotesSectionProps {
   sessionId: string;
   courseId: string;
   courseName?: string;
+  courseCode?: string;
+  courseColor?: string;
+  room?: string | null;
   sessionDate: string;
   startTime: string;
   endTime: string;
@@ -227,6 +236,9 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
   sessionId,
   courseId,
   courseName,
+  courseCode,
+  courseColor = '#3b82f6',
+  room,
   sessionDate,
   startTime,
   endTime,
@@ -238,9 +250,19 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
   const [personalNote, setPersonalNote] = React.useState(initialPersonalNote);
   const [noteTab, setNoteTab] = React.useState<'both' | 'lecture' | 'personal'>('both');
   const [saveState, setSaveState] = React.useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [lastSavedAt, setLastSavedAt] = React.useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = React.useState('');
 
+  const [focusMode, setFocusMode] = React.useState(false);
+  const [templatePopoverOpen, setTemplatePopoverOpen] = React.useState(false);
+  const [focusTemplateOpen, setFocusTemplateOpen] = React.useState(false);
+  const [copyMenuOpen, setCopyMenuOpen] = React.useState(false);
   const [copyPopoverOpen, setCopyPopoverOpen] = React.useState(false);
+  const [copyMode, setCopyMode] = React.useState<'append' | 'overwrite'>('append');
+
+  const [showPrevSession, setShowPrevSession] = React.useState(false);
   const [courseSessions, setCourseSessions] = React.useState<SessionDetailData[]>([]);
+  const [sessionsLoadedForCourse, setSessionsLoadedForCourse] = React.useState<string | null>(null);
   const [loadingCourseSessions, setLoadingCourseSessions] = React.useState(false);
   const [targetSessionId, setTargetSessionId] = React.useState('');
   const [copyingToSession, setCopyingToSession] = React.useState(false);
@@ -273,12 +295,34 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
       personalNote: initialPersonalNote,
     };
     setSaveState('idle');
+    setLastSavedAt(null);
+    setLiveStatus('');
+    setFocusMode(false);
+    setTemplatePopoverOpen(false);
+    setFocusTemplateOpen(false);
+    setCopyMenuOpen(false);
     setCopyPopoverOpen(false);
+    setCopyMode('append');
+    setShowPrevSession(false);
     setTargetSessionId('');
   }, [sessionId, initialContent, initialPersonalNote]);
 
   React.useEffect(() => {
     latestDraftRef.current = { content, personalNote };
+  }, [content, personalNote]);
+
+  const hasUnsavedChanges =
+    content !== lastSavedRef.current.content ||
+    personalNote !== lastSavedRef.current.personalNote;
+
+  const combinedStats = React.useMemo(() => {
+    const lecture = getNoteStats(content);
+    const personal = getNoteStats(personalNote);
+    return {
+      words: lecture.words + personal.words,
+      tasksTotal: lecture.tasksTotal + personal.tasksTotal,
+      tasksDone: lecture.tasksDone + personal.tasksDone,
+    };
   }, [content, personalNote]);
 
   const persistNotes = React.useCallback(
@@ -297,15 +341,40 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
           throw new Error('Không thể lưu ghi chú');
         }
         lastSavedRef.current = { content: nextContent, personalNote: nextNote };
+        const savedTime = new Date().toLocaleTimeString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        setLastSavedAt(savedTime);
         setSaveState('saved');
+        setLiveStatus(`Đã lưu ghi chú lúc ${savedTime}`);
         onPersistedRef.current(nextContent, nextNote);
       } catch {
         setSaveState('error');
+        setLiveStatus('Lỗi khi lưu ghi chú');
         toast.error('Lỗi tự động lưu ghi chú');
       }
     },
     []
   );
+
+  const handleSaveNow = React.useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const draft = latestDraftRef.current;
+    const saved = lastSavedRef.current;
+    if (draft.content !== saved.content || draft.personalNote !== saved.personalNote) {
+      void persistNotes(sessionId, draft.content, draft.personalNote);
+    } else if (lastSavedAt) {
+      toast.success(`Ghi chú đã được lưu lúc ${lastSavedAt}`);
+      setLiveStatus(`Ghi chú đã được lưu lúc ${lastSavedAt}`);
+    } else {
+      toast.success('Ghi chú đã được đồng bộ');
+      setLiveStatus('Ghi chú đã được đồng bộ');
+    }
+  }, [sessionId, persistNotes, lastSavedAt]);
 
   // Debounced auto-save (550ms)
   React.useEffect(() => {
@@ -353,52 +422,182 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
     };
   }, [sessionId]);
 
-  const handleCopyToClipboard = async () => {
+  const ensureCourseSessionsLoaded = React.useCallback(async () => {
+    if (!courseId || sessionsLoadedForCourse === courseId || loadingCourseSessions) return;
+    setLoadingCourseSessions(true);
+    try {
+      const res = await fetch(`/api/sessions?courseId=${courseId}`);
+      if (res.ok) {
+        const data: SessionDetailData[] = await res.json();
+        setCourseSessions(Array.isArray(data) ? data : []);
+        setSessionsLoadedForCourse(courseId);
+      }
+    } catch {
+      // Ignore transient error
+    } finally {
+      setLoadingCourseSessions(false);
+    }
+  }, [courseId, sessionsLoadedForCourse, loadingCourseSessions]);
+
+  const otherCourseSessions = React.useMemo(
+    () => courseSessions.filter((s) => s.id !== sessionId),
+    [courseSessions, sessionId]
+  );
+
+  const previousSession = React.useMemo(() => {
+    const currentDateKey = toVnDateString(sessionDate);
+    const earlier = otherCourseSessions
+      .filter((s) => {
+        const key = toVnDateString(s.date);
+        if (key < currentDateKey) return true;
+        if (key === currentDateKey && s.startTime < startTime) return true;
+        return false;
+      })
+      .sort((a, b) => {
+        const da = toVnDateString(a.date);
+        const db = toVnDateString(b.date);
+        if (da !== db) return db.localeCompare(da);
+        return b.startTime.localeCompare(a.startTime);
+      });
+
+    if (earlier.length === 0) return null;
+    const withNotes = earlier.find(
+      (s) => Boolean(htmlToPlainText(s.content) || htmlToPlainText(s.personalNote))
+    );
+    return withNotes ?? earlier[0];
+  }, [otherCourseSessions, sessionDate, startTime]);
+
+  const handleInsertTemplate = (templateId: string) => {
+    const tpl = NOTE_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const isEmpty = !htmlToPlainText(content);
+    setContent((prev) => (isEmpty ? tpl.html : `${prev}<hr />${tpl.html}`));
+    if (noteTab === 'personal') setNoteTab('both');
+    setTemplatePopoverOpen(false);
+    setFocusTemplateOpen(false);
+    toast.success(`Đã chèn mẫu "${tpl.label}"`);
+    setLiveStatus(`Đã chèn mẫu ${tpl.label}`);
+  };
+
+  const handleCopyPlain = async () => {
     const parts: string[] = [];
     if (courseName) {
       parts.push(
         `${courseName} (${formatShortDate(sessionDate)} ${startTime}-${endTime})`
       );
     }
-    const plainContent = stripHtml(content);
-    const plainNote = stripHtml(personalNote);
-    if (plainContent) {
-      parts.push(`Nội dung buổi học:\n${plainContent}`);
-    }
-    if (plainNote) {
-      parts.push(`Ghi chú cá nhân:\n${plainNote}`);
-    }
+    const plainContent = htmlToPlainText(content);
+    const plainNote = htmlToPlainText(personalNote);
+    if (plainContent) parts.push(`Nội dung buổi học:\n${plainContent}`);
+    if (plainNote) parts.push(`Ghi chú cá nhân:\n${plainNote}`);
     if (!plainContent && !plainNote) {
       toast.info('Chưa có nội dung ghi chú để sao chép');
+      setCopyMenuOpen(false);
       return;
     }
     try {
       await navigator.clipboard.writeText(parts.join('\n\n'));
-      toast.success('Đã sao chép ghi chú vào clipboard');
+      toast.success('Đã sao chép văn bản thuần');
+      setLiveStatus('Đã sao chép văn bản thuần');
+      setCopyMenuOpen(false);
     } catch {
       toast.error('Trình duyệt không cho phép sao chép');
+      setLiveStatus('Sao chép thất bại');
     }
   };
 
-  const handleOpenCopyPopover = async (nextOpen: boolean) => {
-    setCopyPopoverOpen(nextOpen);
-    if (nextOpen && courseId) {
-      setLoadingCourseSessions(true);
-      try {
-        const res = await fetch(`/api/sessions?courseId=${courseId}`);
-        if (res.ok) {
-          const data: SessionDetailData[] = await res.json();
-          const others = (Array.isArray(data) ? data : []).filter(
-            (s) => s.id !== sessionId
-          );
-          setCourseSessions(others);
-        }
-      } catch {
-        // Ignore transient error
-      } finally {
-        setLoadingCourseSessions(false);
-      }
+  const handleCopyMarkdown = async () => {
+    const plainContent = htmlToPlainText(content);
+    const plainNote = htmlToPlainText(personalNote);
+    if (!plainContent && !plainNote) {
+      toast.info('Chưa có nội dung ghi chú để sao chép');
+      setCopyMenuOpen(false);
+      return;
     }
+    const md = buildSessionMarkdownExport({
+      courseName,
+      courseCode,
+      dateLabel: formatDate(sessionDate),
+      startTime,
+      endTime,
+      room,
+      contentHtml: content,
+      personalNoteHtml: personalNote,
+    });
+    try {
+      await navigator.clipboard.writeText(md);
+      toast.success('Đã sao chép dạng Markdown');
+      setLiveStatus('Đã sao chép Markdown');
+      setCopyMenuOpen(false);
+    } catch {
+      toast.error('Trình duyệt không cho phép sao chép');
+      setLiveStatus('Sao chép thất bại');
+    }
+  };
+
+  const handleDownloadMarkdown = () => {
+    const md = buildSessionMarkdownExport({
+      courseName,
+      courseCode,
+      dateLabel: formatDate(sessionDate),
+      startTime,
+      endTime,
+      room,
+      contentHtml: content,
+      personalNoteHtml: personalNote,
+    });
+    const dateKey = toVnDateString(sessionDate);
+    const filename = sanitizeMarkdownFilename(
+      `${courseCode || courseName || 'buoi-hoc'}-${dateKey}`
+    );
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    toast.success(`Đã tải file ${filename}`);
+    setLiveStatus(`Đã tải file ${filename}`);
+    setCopyMenuOpen(false);
+  };
+
+  const handleTogglePrevSession = () => {
+    const next = !showPrevSession;
+    setShowPrevSession(next);
+    if (next) void ensureCourseSessionsLoaded();
+  };
+
+  const handleAppendPreviousNotes = () => {
+    if (!previousSession) return;
+    const prevLecture = htmlToMarkdown(previousSession.content);
+    const prevPersonal = htmlToMarkdown(previousSession.personalNote);
+    if (!prevLecture && !prevPersonal) {
+      toast.info('Buổi trước chưa có nội dung ghi chú để nối');
+      return;
+    }
+    const label = `Tham khảo buổi ${formatShortDate(previousSession.date)} (${previousSession.startTime}–${previousSession.endTime})`;
+    const snippetParts: string[] = [`<p><strong>${label}</strong></p>`];
+    if (previousSession.content?.trim()) {
+      snippetParts.push(`<blockquote>${previousSession.content.trim()}</blockquote>`);
+    }
+    if (previousSession.personalNote?.trim()) {
+      snippetParts.push(
+        `<p><em>Ghi chú cá nhân buổi trước:</em></p><blockquote>${previousSession.personalNote.trim()}</blockquote>`
+      );
+    }
+    const snippet = snippetParts.join('');
+    setContent((prev) => (htmlToPlainText(prev) ? `${prev}<hr />${snippet}` : snippet));
+    if (noteTab === 'personal') setNoteTab('both');
+    toast.success('Đã nối ghi chú buổi trước vào nội dung hôm nay');
+    setLiveStatus('Đã nối ghi chú buổi trước');
+  };
+
+  const handleOpenCopyPopover = (nextOpen: boolean) => {
+    setCopyPopoverOpen(nextOpen);
+    if (nextOpen) void ensureCourseSessionsLoaded();
   };
 
   const handleCopyToOtherSession = async () => {
@@ -414,10 +613,14 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
       const res = await fetch(`/api/sessions/${sessionId}/copy-notes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetSessionId }),
+        body: JSON.stringify({ targetSessionId, mode: copyMode }),
       });
       if (!res.ok) throw new Error();
-      toast.success('Đã sao chép ghi chú sang buổi học đã chọn');
+      toast.success(
+        copyMode === 'overwrite'
+          ? 'Đã ghi đè ghi chú sang buổi học đã chọn'
+          : 'Đã nối tiếp ghi chú sang buổi học đã chọn'
+      );
       setCopyPopoverOpen(false);
       setTargetSessionId('');
       onPersistedRef.current(content, personalNote);
@@ -428,48 +631,156 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
     }
   };
 
+  const renderSaveBadge = () => {
+    if (saveState === 'saving') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Đang lưu...
+        </span>
+      );
+    }
+    if (saveState === 'error') {
+      return (
+        <button
+          type="button"
+          onClick={handleSaveNow}
+          className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive hover:underline"
+        >
+          Lưu lỗi – Thử lại
+        </button>
+      );
+    }
+    if (hasUnsavedChanges) {
+      return (
+        <button
+          type="button"
+          onClick={handleSaveNow}
+          className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 transition-colors"
+        >
+          <Save className="h-3 w-3" />
+          Lưu ngay
+        </button>
+      );
+    }
+    if (saveState === 'saved' && lastSavedAt) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+          <Check className="h-3 w-3" />
+          Đã lưu {lastSavedAt}
+        </span>
+      );
+    }
+    return null;
+  };
+
+  const renderTemplatePopover = (
+    openState: boolean,
+    setOpenState: (next: boolean) => void,
+    contentClassName?: string
+  ) => (
+    <Popover open={openState} onOpenChange={setOpenState}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 px-2 text-xs"
+        >
+          <LayoutTemplate className="h-3 w-3" />
+          <span>Mẫu</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className={cn('w-72 p-2 space-y-1', contentClassName)}>
+        <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          Chèn mẫu ghi chú
+        </p>
+        {NOTE_TEMPLATES.map((tpl) => (
+          <button
+            key={tpl.id}
+            type="button"
+            onClick={() => handleInsertTemplate(tpl.id)}
+            className="w-full rounded-md px-2.5 py-2 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <p className="text-xs font-medium text-foreground">{tpl.label}</p>
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              {tpl.description}
+            </p>
+          </button>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+
   return (
     <section className="rounded-xl border bg-card/60 p-3.5 sm:p-4 space-y-3.5">
+      <span role="status" className="sr-only">
+        {liveStatus}
+      </span>
+
       {/* Section Header + Save Status + Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Ghi chép buổi học
           </h3>
-          {saveState === 'saving' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Đang lưu...
-            </span>
-          )}
-          {saveState === 'saved' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-              <Check className="h-3 w-3" />
-              Đã lưu tự động
-            </span>
-          )}
-          {saveState === 'error' && (
-            <button
-              type="button"
-              onClick={() => void persistNotes(sessionId, content, personalNote)}
-              className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive hover:underline"
-            >
-              Lưu lỗi – Thử lại
-            </button>
-          )}
+          {renderSaveBadge()}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {renderTemplatePopover(templatePopoverOpen, setTemplatePopoverOpen)}
+
           <Button
             type="button"
-            variant="outline"
+            variant={showPrevSession ? 'secondary' : 'outline'}
             size="sm"
-            onClick={handleCopyToClipboard}
+            aria-pressed={showPrevSession}
+            onClick={handleTogglePrevSession}
             className="h-7 gap-1 px-2 text-xs"
           >
-            <Copy className="h-3 w-3" />
-            <span>Sao chép</span>
+            <History className="h-3 w-3" />
+            <span className="hidden sm:inline">Buổi trước</span>
           </Button>
+
+          <Popover open={copyMenuOpen} onOpenChange={setCopyMenuOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <Copy className="h-3 w-3" />
+                <span className="hidden sm:inline">Xuất</span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-60 p-1.5 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => void handleCopyPlain()}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors"
+              >
+                <Copy className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                <span>Sao chép văn bản thuần</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyMarkdown()}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors"
+              >
+                <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                <span>Sao chép dạng Markdown</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadMarkdown}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors"
+              >
+                <Download className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                <span>Tải file Markdown (.md)</span>
+              </button>
+            </PopoverContent>
+          </Popover>
 
           <Popover open={copyPopoverOpen} onOpenChange={handleOpenCopyPopover}>
             <PopoverTrigger asChild>
@@ -480,8 +791,7 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
                 className="h-7 gap-1 px-2 text-xs"
               >
                 <Share2 className="h-3 w-3" />
-                <span className="hidden sm:inline">Chuyển buổi khác</span>
-                <span className="sm:hidden">Gửi</span>
+                <span className="hidden sm:inline">Chuyển buổi</span>
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-72 space-y-3">
@@ -493,7 +803,7 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
               </div>
               {loadingCourseSessions ? (
                 <p className="text-xs text-muted-foreground">Đang tải danh sách buổi...</p>
-              ) : courseSessions.length === 0 ? (
+              ) : otherCourseSessions.length === 0 ? (
                 <p className="text-xs text-muted-foreground">Không có buổi học khác cùng môn.</p>
               ) : (
                 <>
@@ -502,13 +812,47 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
                       <SelectValue placeholder="Chọn buổi học đích" />
                     </SelectTrigger>
                     <SelectContent>
-                      {courseSessions.map((s) => (
+                      {otherCourseSessions.map((s) => (
                         <SelectItem key={s.id} value={s.id} className="text-xs">
                           {formatShortDate(s.date)} ({s.startTime} – {s.endTime})
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+
+                  <div
+                    role="group"
+                    aria-label="Chế độ sao chép"
+                    className="grid grid-cols-2 gap-1 rounded-lg border bg-muted/40 p-0.5 text-xs"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={copyMode === 'append'}
+                      onClick={() => setCopyMode('append')}
+                      className={cn(
+                        'rounded-md py-1 font-medium transition-colors',
+                        copyMode === 'append'
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      Nối tiếp
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={copyMode === 'overwrite'}
+                      onClick={() => setCopyMode('overwrite')}
+                      className={cn(
+                        'rounded-md py-1 font-medium transition-colors',
+                        copyMode === 'overwrite'
+                          ? 'bg-destructive/15 text-destructive shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      Ghi đè
+                    </button>
+                  </div>
+
                   <Button
                     type="button"
                     size="sm"
@@ -522,72 +866,335 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
               )}
             </PopoverContent>
           </Popover>
-        </div>
-      </div>
 
-      {/* Compact Note Mode Switcher (helpful on small mobile screens) */}
-      <div
-        role="group"
-        aria-label="Chọn phần ghi chú hiển thị"
-        className="inline-flex sm:hidden w-full rounded-lg border bg-background p-0.5 text-xs"
-      >
-        {(
-          [
-            { id: 'both', label: 'Cả hai' },
-            { id: 'lecture', label: 'Bài giảng' },
-            { id: 'personal', label: 'Cá nhân' },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
+          <Button
             type="button"
-            aria-pressed={noteTab === tab.id}
-            onClick={() => setNoteTab(tab.id)}
-            className={cn(
-              'flex-1 rounded-md py-1 font-medium transition-colors',
-              noteTab === tab.id
-                ? 'bg-primary text-primary-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
+            variant="outline"
+            size="sm"
+            onClick={() => setFocusMode(true)}
+            aria-label="Mở rộng trình soạn thảo ghi chú"
+            title="Mở rộng toàn màn hình"
+            className="h-7 gap-1 px-2 text-xs"
           >
-            {tab.label}
-          </button>
-        ))}
+            <Maximize2 className="h-3 w-3" />
+            <span className="hidden sm:inline">Mở rộng</span>
+          </Button>
+        </div>
       </div>
 
-      {/* Lecture Content Editor */}
-      {(noteTab === 'both' || noteTab === 'lecture') && (
-        <div className="space-y-1.5">
-          <Label className="flex items-center gap-1.5 text-xs sm:text-sm font-medium">
-            <FileText className="h-3.5 w-3.5 text-primary" />
-            Nội dung bài giảng
-          </Label>
-          <RichTextEditor
-            value={content}
-            onChange={setContent}
-            ariaLabel="Nội dung bài giảng"
-            placeholder="Ghi lại bài giảng, kiến thức trọng tâm... (hỗ trợ Markdown)"
-            minHeight="125px"
-          />
+      {/* Collapsible Previous Session Reference */}
+      {showPrevSession && (
+        <div className="rounded-lg border bg-muted/35 p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-medium text-foreground">
+              <History className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span>Ghi chú buổi trước</span>
+              {previousSession && (
+                <Badge variant="outline" className="text-[10px] font-normal tabular-nums">
+                  {formatShortDate(previousSession.date)} • {previousSession.startTime}–{previousSession.endTime}
+                </Badge>
+              )}
+            </div>
+            {previousSession &&
+              (htmlToPlainText(previousSession.content) ||
+                htmlToPlainText(previousSession.personalNote)) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAppendPreviousNotes}
+                  className="h-6 gap-1 px-2 text-[11px]"
+                >
+                  <ArrowDownToLine className="h-3 w-3" />
+                  <span>Nối vào ghi chú hôm nay</span>
+                </Button>
+              )}
+          </div>
+
+          {loadingCourseSessions ? (
+            <p className="text-muted-foreground">Đang tìm ghi chú buổi trước...</p>
+          ) : !previousSession ? (
+            <p className="text-muted-foreground">Không có buổi học nào trước buổi này.</p>
+          ) : !htmlToPlainText(previousSession.content) &&
+            !htmlToPlainText(previousSession.personalNote) ? (
+            <p className="text-muted-foreground">
+              Các buổi trước ({formatShortDate(previousSession.date)}) chưa có ghi chú.
+            </p>
+          ) : (
+            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+              {htmlToPlainText(previousSession.content) && (
+                <p className="text-foreground/90 whitespace-pre-line leading-relaxed">
+                  {htmlToPlainText(previousSession.content)}
+                </p>
+              )}
+              {htmlToPlainText(previousSession.personalNote) && (
+                <p className="text-amber-700 dark:text-amber-300 whitespace-pre-line leading-relaxed border-t border-border/60 pt-1.5">
+                  <strong className="font-medium">Cá nhân: </strong>
+                  {htmlToPlainText(previousSession.personalNote)}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Personal Note Editor */}
-      {(noteTab === 'both' || noteTab === 'personal') && (
-        <div className="space-y-1.5">
-          <Label className="flex items-center gap-1.5 text-xs sm:text-sm font-medium">
-            <StickyNote className="h-3.5 w-3.5 text-amber-500" />
-            Ghi chú cá nhân
-          </Label>
-          <RichTextEditor
-            value={personalNote}
-            onChange={setPersonalNote}
-            ariaLabel="Ghi chú cá nhân"
-            placeholder="Câu hỏi cần trao đổi với giảng viên, nhắc nhở ôn tập..."
-            minHeight="90px"
-          />
+      {/* Mode Switcher & Stats Strip (all breakpoints) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="group"
+          aria-label="Chọn phần ghi chú hiển thị"
+          className="inline-flex w-full sm:w-auto rounded-lg border bg-background p-0.5 text-xs"
+        >
+          {(
+            [
+              { id: 'both', label: 'Cả hai' },
+              { id: 'lecture', label: 'Bài giảng' },
+              { id: 'personal', label: 'Cá nhân' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={noteTab === tab.id}
+              onClick={() => setNoteTab(tab.id)}
+              className={cn(
+                'flex-1 sm:flex-none rounded-md px-3 py-1 font-medium transition-colors',
+                noteTab === tab.id
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+          <span>{combinedStats.words} từ</span>
+          {combinedStats.tasksTotal > 0 && (
+            <Badge
+              variant="secondary"
+              className={cn(
+                'text-[10px] font-medium px-1.5 py-0',
+                combinedStats.tasksDone === combinedStats.tasksTotal &&
+                  'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              )}
+            >
+              ✓ {combinedStats.tasksDone}/{combinedStats.tasksTotal}
+            </Badge>
+          )}
+        </div>
+      </div>
+
+      {/* Inline editors (hidden while focusMode dialog is mounted to avoid duplicate Tiptap instances) */}
+      {focusMode ? (
+        <div className="rounded-lg border border-dashed bg-muted/30 p-6 text-center space-y-2.5">
+          <p className="text-sm font-medium text-foreground">
+            Đang soạn thảo ở chế độ mở rộng...
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Mọi thay đổi được tự động lưu đồng bộ với buổi học này.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setFocusMode(false)}
+            className="gap-1.5"
+          >
+            <Minimize2 className="h-3.5 w-3.5" />
+            <span>Quay lại bảng chi tiết</span>
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-3.5">
+          {/* Lecture Content Editor */}
+          {(noteTab === 'both' || noteTab === 'lecture') && (
+            <div className="space-y-1.5">
+              <Label className="flex items-center gap-1.5 text-xs sm:text-sm font-medium">
+                <FileText className="h-3.5 w-3.5 text-primary" />
+                Nội dung bài giảng
+              </Label>
+              <RichTextEditor
+                value={content}
+                onChange={setContent}
+                ariaLabel="Nội dung bài giảng"
+                placeholder="Ghi lại bài giảng, kiến thức trọng tâm... (hỗ trợ Markdown)"
+                minHeight="135px"
+                maxHeight="340px"
+                showFooter
+                onSaveShortcut={handleSaveNow}
+              />
+            </div>
+          )}
+
+          {/* Personal Note Editor */}
+          {(noteTab === 'both' || noteTab === 'personal') && (
+            <div className="space-y-1.5">
+              <Label className="flex items-center gap-1.5 text-xs sm:text-sm font-medium">
+                <StickyNote className="h-3.5 w-3.5 text-amber-500" />
+                Ghi chú cá nhân
+              </Label>
+              <RichTextEditor
+                value={personalNote}
+                onChange={setPersonalNote}
+                ariaLabel="Ghi chú cá nhân"
+                placeholder="Câu hỏi cần trao đổi với giảng viên, nhắc nhở ôn tập..."
+                minHeight="95px"
+                maxHeight="260px"
+                showFooter
+                onSaveShortcut={handleSaveNow}
+              />
+            </div>
+          )}
         </div>
       )}
+
+      {/* Distraction-free Focus Mode Dialog */}
+      <DialogPrimitive.Root open={focusMode} onOpenChange={setFocusMode}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+          <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-[60] flex h-[88dvh] w-[calc(100vw-1.5rem)] max-w-5xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-background shadow-2xl outline-none">
+            <DialogPrimitive.Title className="sr-only">
+              Soạn thảo ghi chép buổi học mở rộng
+            </DialogPrimitive.Title>
+            <DialogPrimitive.Description className="sr-only">
+              Không gian soạn thảo tập trung cho nội dung bài giảng và ghi chú cá nhân
+            </DialogPrimitive.Description>
+
+            <div className="h-1.5 w-full shrink-0" style={{ backgroundColor: courseColor }} />
+
+            {/* Focus Mode Top Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 shrink-0 bg-muted/20">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: courseColor }}
+                  />
+                  <span className="text-sm sm:text-base font-bold truncate">
+                    {courseName || 'Ghi chép buổi học'}
+                  </span>
+                  {courseCode && (
+                    <Badge variant="secondary" className="text-[10px] shrink-0">
+                      {courseCode}
+                    </Badge>
+                  )}
+                  {renderSaveBadge()}
+                </div>
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {formatDate(sessionDate)} • {startTime} – {endTime}
+                  {room ? ` • P.${room}` : ''}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Chế độ bố cục soạn thảo"
+                  className="inline-flex rounded-lg border bg-background p-0.5 text-xs"
+                >
+                  {(
+                    [
+                      { id: 'both', label: 'Chia đôi' },
+                      { id: 'lecture', label: 'Bài giảng' },
+                      { id: 'personal', label: 'Cá nhân' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-pressed={noteTab === tab.id}
+                      onClick={() => setNoteTab(tab.id)}
+                      className={cn(
+                        'rounded-md px-2.5 py-1 font-medium transition-colors',
+                        noteTab === tab.id
+                          ? 'bg-primary text-primary-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                {renderTemplatePopover(focusTemplateOpen, setFocusTemplateOpen, 'z-[70]')}
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleDownloadMarkdown}
+                  className="h-7 gap-1 px-2 text-xs"
+                >
+                  <Download className="h-3 w-3" />
+                  <span className="hidden sm:inline">Xuất .md</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setFocusMode(false)}
+                  aria-label="Thu gọn chế độ mở rộng"
+                  className="h-7 gap-1 px-2 text-xs"
+                >
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Thu gọn</span>
+                </Button>
+              </div>
+            </div>
+
+            {/* Focus Mode Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-4">
+              <div
+                className={cn(
+                  'grid h-full gap-4',
+                  noteTab === 'both' ? 'grid-cols-1 lg:grid-cols-[1.45fr_1fr]' : 'grid-cols-1'
+                )}
+              >
+                {(noteTab === 'both' || noteTab === 'lecture') && (
+                  <div className="flex flex-col gap-1.5 min-h-0">
+                    <Label className="flex items-center gap-1.5 text-sm font-medium shrink-0">
+                      <FileText className="h-4 w-4 text-primary" />
+                      Nội dung bài giảng
+                    </Label>
+                    <RichTextEditor
+                      value={content}
+                      onChange={setContent}
+                      ariaLabel="Nội dung bài giảng (mở rộng)"
+                      placeholder="Ghi lại bài giảng, kiến thức trọng tâm... (hỗ trợ Markdown)"
+                      minHeight="360px"
+                      className="flex-1 min-h-0"
+                      showFooter
+                      onSaveShortcut={handleSaveNow}
+                    />
+                  </div>
+                )}
+
+                {(noteTab === 'both' || noteTab === 'personal') && (
+                  <div className="flex flex-col gap-1.5 min-h-0">
+                    <Label className="flex items-center gap-1.5 text-sm font-medium shrink-0">
+                      <StickyNote className="h-4 w-4 text-amber-500" />
+                      Ghi chú cá nhân
+                    </Label>
+                    <RichTextEditor
+                      value={personalNote}
+                      onChange={setPersonalNote}
+                      ariaLabel="Ghi chú cá nhân (mở rộng)"
+                      placeholder="Câu hỏi cần trao đổi với giảng viên, nhắc nhở ôn tập..."
+                      minHeight="280px"
+                      className="flex-1 min-h-0"
+                      showFooter
+                      onSaveShortcut={handleSaveNow}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
     </section>
   );
 });
@@ -1289,11 +1896,19 @@ export function SessionDetailPanel({
                     {(() => {
                       const grades = parseGradingBreakdown(session.course.gradingBreakdown);
                       if (grades.length === 0) return null;
+                      const ratio = formatGradingRatio(session.course.gradingBreakdown);
                       return (
-                        <p>
-                          <strong className="text-foreground">Trọng số điểm:</strong>{' '}
-                          {grades.map((g) => `${g.weight}% ${g.label}`).join(' • ')}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong className="text-foreground">Trọng số điểm:</strong>
+                          {ratio && (
+                            <Badge variant="secondary" className="text-[10px] font-semibold tabular-nums">
+                              {ratio}
+                            </Badge>
+                          )}
+                          <span>
+                            {grades.map((g) => `${g.weight}% ${g.label}`).join(' • ')}
+                          </span>
+                        </div>
                       );
                     })()}
                   </div>
@@ -1306,6 +1921,9 @@ export function SessionDetailPanel({
               sessionId={session.id}
               courseId={session.courseId}
               courseName={session.course?.name}
+              courseCode={session.course?.courseCode}
+              courseColor={courseColor}
+              room={session.room}
               sessionDate={session.date}
               startTime={session.startTime}
               endTime={session.endTime}

@@ -17,10 +17,12 @@ import {
 import {
   COURSE_COLORS,
   EXAM_FORMAT_OPTIONS,
-  GradingComponent,
+  GRADING_SCHEMES,
+  type GradingSchemeKey,
   cn,
+  detectGradingScheme,
   getDayName,
-  parseGradingBreakdown,
+  serializeGradingScheme,
 } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
@@ -45,6 +47,7 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { toast } from '@/components/ui/toast';
+import { VnDateInput } from '@/components/ui/vn-date-input';
 import { toVnDateString } from '@/lib/timezone';
 
 export interface SemesterOption {
@@ -98,7 +101,7 @@ export interface CourseItem {
   };
 }
 
-const GRADING_PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
+const GRADING_SCHEME_LIST = [GRADING_SCHEMES['4-6'], GRADING_SCHEMES['5-5']] as const;
 
 const scheduleEntrySchema = z
   .object({
@@ -179,12 +182,6 @@ function timeOverlaps(s1: string, e1: string, s2: string, e2: string): boolean {
   return toMinutes(s1) < toMinutes(e2) && toMinutes(s2) < toMinutes(e1);
 }
 
-const DEFAULT_GRADING: GradingComponent[] = [
-  { label: 'Chuyên cần', weight: 10 },
-  { label: 'Giữa kỳ', weight: 30 },
-  { label: 'Cuối kỳ', weight: 60 },
-];
-
 export interface CourseFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -210,7 +207,7 @@ export function CourseFormDialog({
   const savedCourseIdRef = React.useRef<string | null>(null);
   const wasOpenRef = React.useRef(false);
   const activeCourseIdRef = React.useRef<string | null>(null);
-  const [gradingItems, setGradingItems] = React.useState<GradingComponent[]>(DEFAULT_GRADING);
+  const [gradingScheme, setGradingScheme] = React.useState<GradingSchemeKey>('4-6');
 
   const activeSemester = React.useMemo(
     () => semesters.find((s) => s.isActive) || semesters[0],
@@ -259,11 +256,6 @@ export function CourseFormDialog({
   const selectedSemester = React.useMemo(
     () => semesters.find((s) => s.id === watchedSemesterId) || activeSemester,
     [semesters, watchedSemesterId, activeSemester]
-  );
-
-  const totalGradingWeight = React.useMemo(
-    () => gradingItems.reduce((acc, g) => acc + (Number(g.weight) || 0), 0),
-    [gradingItems]
   );
 
   React.useEffect(() => {
@@ -322,8 +314,7 @@ export function CourseFormDialog({
         schedules: mappedSchedules,
       });
 
-      const parsedGrades = parseGradingBreakdown(course.gradingBreakdown);
-      setGradingItems(parsedGrades.length > 0 ? parsedGrades : DEFAULT_GRADING);
+      setGradingScheme(detectGradingScheme(course.gradingBreakdown) ?? '4-6');
 
       if (!course.schedules) {
         setLoadingSchedules(true);
@@ -379,7 +370,7 @@ export function CourseFormDialog({
         examNotes: '',
         schedules: [],
       });
-      setGradingItems(DEFAULT_GRADING);
+      setGradingScheme('4-6');
     }
   }, [open, course, activeSemester, watchedSemesterId, setValue, reset, replace]);
 
@@ -448,7 +439,6 @@ export function CourseFormDialog({
     setConflictWarnings([]);
 
     try {
-      const validGrades = gradingItems.filter((g) => g.label.trim() && g.weight > 0);
       const coursePayload = {
         name: values.name.trim(),
         courseCode: values.courseCode.trim(),
@@ -461,7 +451,7 @@ export function CourseFormDialog({
         majorAssignmentNote: values.majorAssignmentNote?.trim() || undefined,
         examFormat: values.examFormat?.trim() || undefined,
         examNotes: values.examNotes?.trim() || undefined,
-        gradingBreakdown: validGrades.length > 0 ? JSON.stringify(validGrades) : undefined,
+        gradingBreakdown: serializeGradingScheme(gradingScheme),
       };
 
       const effectiveCourseId = course?.id || savedCourseIdRef.current;
@@ -842,138 +832,88 @@ export function CourseFormDialog({
               </div>
             </div>
 
-            {/* Grading Breakdown */}
-            <div className="space-y-2.5 rounded-xl border p-3.5 bg-muted/25">
+            {/* Grading Breakdown (4:6 or 5:5 only) */}
+            <fieldset className="space-y-3 rounded-xl border p-3.5 bg-muted/25">
               <div className="flex flex-wrap items-center justify-between gap-2">
+                <legend className="sr-only">Cơ cấu điểm</legend>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold">Cơ cấu điểm (%)</span>
-                  <Badge
-                    variant={totalGradingWeight === 100 ? 'default' : 'secondary'}
-                    className={cn(
-                      'text-[10px]',
-                      totalGradingWeight !== 100 &&
-                        totalGradingWeight > 0 &&
-                        'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
-                    )}
-                  >
-                    Tổng: {totalGradingWeight}%
+                  <span className="text-xs font-semibold">Cơ cấu điểm</span>
+                  <Badge variant="default" className="text-[10px] tabular-nums">
+                    {GRADING_SCHEMES[gradingScheme].ratioLabel}
                   </Badge>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-6 px-2 text-[11px]"
-                    onClick={() =>
-                      setGradingItems([
-                        { label: 'Chuyên cần', weight: 10 },
-                        { label: 'Bài tập lớn', weight: 20 },
-                        { label: 'Giữa kỳ', weight: 20 },
-                        { label: 'Cuối kỳ', weight: 50 },
-                      ])
-                    }
-                  >
-                    10-20-20-50
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-6 px-2 text-[11px]"
-                    onClick={() =>
-                      setGradingItems([
-                        { label: 'Quá trình', weight: 30 },
-                        { label: 'Cuối kỳ', weight: 70 },
-                      ])
-                    }
-                  >
-                    30-70
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-[11px] gap-1"
-                    onClick={() =>
-                      setGradingItems((prev) => [...prev, { label: '', weight: 0 }])
-                    }
-                  >
-                    <Plus className="h-3 w-3" />
-                    Thêm cột điểm
-                  </Button>
-                </div>
+                <span className="text-[11px] text-muted-foreground">
+                  Chỉ áp dụng tỷ lệ 4:6 hoặc 5:5
+                </span>
               </div>
 
-              {gradingItems.length > 0 && totalGradingWeight > 0 && (
-                <div className="h-2 w-full rounded-full overflow-hidden flex bg-muted">
-                  {gradingItems.map((g, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        width: `${Math.max(0, Math.min(100, g.weight))}%`,
-                        backgroundColor: GRADING_PALETTE[i % GRADING_PALETTE.length],
-                      }}
-                      title={`${g.label || 'Đầu điểm'}: ${g.weight}%`}
-                    />
-                  ))}
-                </div>
-              )}
+              <div
+                role="radiogroup"
+                aria-label="Chọn cơ cấu điểm"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+              >
+                {GRADING_SCHEME_LIST.map((option) => {
+                  const selected = gradingScheme === option.key;
+                  const processWeight = option.components[0]?.weight ?? 40;
+                  const finalWeight = option.components[1]?.weight ?? 60;
 
-              <div className="space-y-2">
-                {gradingItems.map((g, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span
-                      className="h-2.5 w-2.5 rounded-full shrink-0"
-                      style={{
-                        backgroundColor: GRADING_PALETTE[idx % GRADING_PALETTE.length],
-                      }}
-                    />
-                    <Input
-                      value={g.label}
-                      aria-label={`Tên đầu điểm ${idx + 1}`}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setGradingItems((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, label: val } : item))
-                        );
-                      }}
-                      placeholder="VD: Chuyên cần, BTL, Giữa kỳ..."
-                      className="h-8 text-xs flex-1"
-                    />
-                    <div className="flex items-center gap-1 w-24 shrink-0">
-                      <Input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={g.weight}
-                        aria-label={`Trọng số phần trăm đầu điểm ${idx + 1}`}
-                        onChange={(e) => {
-                          const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
-                          setGradingItems((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, weight: val } : item))
-                          );
-                        }}
-                        className="h-8 text-xs text-right tabular-nums"
-                      />
-                      <span className="text-xs text-muted-foreground">%</span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
-                      aria-label={`Xóa đầu điểm ${g.label || idx + 1}`}
-                      onClick={() =>
-                        setGradingItems((prev) => prev.filter((_, i) => i !== idx))
-                      }
+                  return (
+                    <label
+                      key={option.key}
+                      className={cn(
+                        'relative flex cursor-pointer flex-col gap-2 rounded-lg border p-3 transition-all',
+                        'focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-1',
+                        selected
+                          ? 'border-primary bg-primary/5 shadow-sm'
+                          : 'border-border bg-background hover:bg-accent/50'
+                      )}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                ))}
+                      <input
+                        type="radio"
+                        name="course-grading-scheme"
+                        value={option.key}
+                        checked={selected}
+                        onChange={() => setGradingScheme(option.key)}
+                        className="sr-only"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold tracking-tight tabular-nums text-foreground">
+                          {option.ratioLabel.replace(':', ' : ')}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'inline-flex h-4 w-4 items-center justify-center rounded-full border transition-colors',
+                            selected
+                              ? 'border-primary bg-primary text-primary-foreground'
+                              : 'border-muted-foreground/40 bg-background'
+                          )}
+                        >
+                          {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        {option.description}
+                      </p>
+
+                      <div className="h-2 w-full rounded-full overflow-hidden flex bg-muted">
+                        <div
+                          className="bg-blue-500 transition-all"
+                          style={{ width: `${processWeight}%` }}
+                          title={`Quá trình: ${processWeight}%`}
+                        />
+                        <div
+                          className="bg-emerald-500 transition-all"
+                          style={{ width: `${finalWeight}%` }}
+                          title={`Cuối kỳ: ${finalWeight}%`}
+                        />
+                      </div>
+                    </label>
+                  );
+                })}
               </div>
-            </div>
+            </fieldset>
           </div>
 
           <Separator />
@@ -1199,12 +1139,17 @@ export function CourseFormDialog({
                           <Label htmlFor={`${prefix}-from`} className="text-xs">
                             Từ ngày
                           </Label>
-                          <Input
-                            id={`${prefix}-from`}
-                            type="date"
-                            className="h-9 text-xs"
-                            aria-invalid={Boolean(rowErr?.startDate)}
-                            {...register(`schedules.${index}.startDate`)}
+                          <Controller
+                            control={control}
+                            name={`schedules.${index}.startDate`}
+                            render={({ field }) => (
+                              <VnDateInput
+                                id={`${prefix}-from`}
+                                value={field.value || ''}
+                                onChange={field.onChange}
+                                aria-label="Từ ngày"
+                              />
+                            )}
                           />
                           {rowErr?.startDate && (
                             <p role="alert" className="text-[11px] text-destructive">
@@ -1217,12 +1162,17 @@ export function CourseFormDialog({
                           <Label htmlFor={`${prefix}-to`} className="text-xs">
                             Đến ngày
                           </Label>
-                          <Input
-                            id={`${prefix}-to`}
-                            type="date"
-                            className="h-9 text-xs"
-                            aria-invalid={Boolean(rowErr?.endDate)}
-                            {...register(`schedules.${index}.endDate`)}
+                          <Controller
+                            control={control}
+                            name={`schedules.${index}.endDate`}
+                            render={({ field }) => (
+                              <VnDateInput
+                                id={`${prefix}-to`}
+                                value={field.value || ''}
+                                onChange={field.onChange}
+                                aria-label="Đến ngày"
+                              />
+                            )}
                           />
                           {rowErr?.endDate && (
                             <p role="alert" className="text-[11px] text-destructive">

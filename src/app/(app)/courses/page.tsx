@@ -18,7 +18,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { cn, getDayName, parseGradingBreakdown } from '@/lib/utils';
+import { cn, formatGradingRatio, getDayName, parseGradingBreakdown } from '@/lib/utils';
 import { getCached, invalidateCache, setCached } from '@/lib/client-cache';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -554,40 +554,53 @@ function CoursesPageContent() {
                           </p>
                         )}
 
-                        {grades.length > 0 && (
-                          <div className="space-y-1.5 pt-0.5">
-                            <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-muted">
-                              {grades.map((g, i) => (
-                                <div
-                                  key={i}
-                                  style={{
-                                    width: `${Math.max(0, Math.min(100, g.weight))}%`,
-                                    backgroundColor:
-                                      GRADING_PALETTE[i % GRADING_PALETTE.length],
-                                  }}
-                                  title={`${g.label}: ${g.weight}%`}
-                                />
-                              ))}
-                            </div>
-                            <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
-                              {grades.map((g, i) => (
-                                <span key={i} className="inline-flex items-center gap-1">
-                                  <span
-                                    className="w-1.5 h-1.5 rounded-full"
+                        {grades.length > 0 && (() => {
+                          const ratio = formatGradingRatio(course.gradingBreakdown);
+                          return (
+                            <div className="space-y-1.5 pt-0.5">
+                              {ratio && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <Badge
+                                    variant="secondary"
+                                    className="text-[10px] font-semibold tabular-nums shrink-0"
+                                  >
+                                    Cơ cấu {ratio}
+                                  </Badge>
+                                </div>
+                              )}
+                              <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-muted">
+                                {grades.map((g, i) => (
+                                  <div
+                                    key={i}
                                     style={{
+                                      width: `${Math.max(0, Math.min(100, g.weight))}%`,
                                       backgroundColor:
                                         GRADING_PALETTE[i % GRADING_PALETTE.length],
                                     }}
+                                    title={`${g.label}: ${g.weight}%`}
                                   />
-                                  {g.label}:{' '}
-                                  <strong className="text-foreground tabular-nums">
-                                    {g.weight}%
-                                  </strong>
-                                </span>
-                              ))}
+                                ))}
+                              </div>
+                              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
+                                {grades.map((g, i) => (
+                                  <span key={i} className="inline-flex items-center gap-1">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full"
+                                      style={{
+                                        backgroundColor:
+                                          GRADING_PALETTE[i % GRADING_PALETTE.length],
+                                      }}
+                                    />
+                                    {g.label}:{' '}
+                                    <strong className="text-foreground tabular-nums">
+                                      {g.weight}%
+                                    </strong>
+                                  </span>
+                                ))}
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
                     )}
 

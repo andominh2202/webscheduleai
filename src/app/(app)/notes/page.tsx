@@ -9,13 +9,23 @@ import {
   AlertCircle,
   Calendar,
   Clock,
+  Copy,
+  Download,
   FileText,
+  Plus,
   RefreshCw,
   Search,
   StickyNote,
   X,
 } from 'lucide-react';
-import { cn, formatDate } from '@/lib/utils';
+import { cn, formatDate, formatShortDate } from '@/lib/utils';
+import { toVnDateString } from '@/lib/timezone';
+import {
+  buildSessionMarkdownExport,
+  getNoteStats,
+  htmlToPlainText,
+  sanitizeMarkdownFilename,
+} from '@/lib/notes-utils';
 import { getCached, invalidateCache, setCached } from '@/lib/client-cache';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,12 +38,18 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { toast } from '@/components/ui/toast';
 import type { SessionDetailData } from '@/components/sessions/session-detail-panel';
 
 const SessionDetailPanel = dynamic(
@@ -52,20 +68,31 @@ interface CourseFilterOption {
 }
 
 type NoteKindFilter = 'all' | 'lecture' | 'personal';
+type NoteSortMode = 'newest' | 'oldest' | 'course';
 
-const BR_RE = /<br\s*\/?>/gi;
-const BLOCK_END_RE = /<\/(p|li|h2|h3|blockquote)>/gi;
-const HTML_TAG_RE = /<[^>]*>/g;
-const MULTI_NEWLINE_RE = /\n{2,}/g;
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
-function stripHtml(raw?: string | null): string {
-  if (!raw) return '';
-  return raw
-    .replace(BR_RE, '\n')
-    .replace(BLOCK_END_RE, '\n')
-    .replace(HTML_TAG_RE, '')
-    .replace(MULTI_NEWLINE_RE, '\n')
-    .trim();
+function renderHighlightedText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const regex = new RegExp(`(${escapeRegExp(q)})`, 'ig');
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+  const lowerQ = q.toLowerCase();
+  return parts.map((part, idx) =>
+    part.toLowerCase() === lowerQ ? (
+      <mark
+        key={idx}
+        className="rounded bg-amber-200/75 dark:bg-amber-500/35 px-0.5 text-foreground"
+      >
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
 }
 
 function useDebouncedValue<T>(value: T, delay = 200): T {
@@ -110,11 +137,17 @@ function NotesPageContent() {
   );
   const [courseFilter, setCourseFilter] = React.useState<string>('all');
   const [kindFilter, setKindFilter] = React.useState<NoteKindFilter>('all');
+  const [sortMode, setSortMode] = React.useState<NoteSortMode>('newest');
   const [searchQuery, setSearchQuery] = React.useState(initialSearch);
   const debouncedSearch = useDebouncedValue(searchQuery, 200);
   const [loading, setLoading] = React.useState(() => !cachedSessions);
   const [error, setError] = React.useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = React.useState<string | null>(null);
+
+  const [newNotePopoverOpen, setNewNotePopoverOpen] = React.useState(false);
+  const [allSessions, setAllSessions] = React.useState<SessionDetailData[]>([]);
+  const [loadingAllSessions, setLoadingAllSessions] = React.useState(false);
+  const [pickerQuery, setPickerQuery] = React.useState('');
 
   React.useEffect(() => {
     const paramSearch = searchParams.get('search');
@@ -185,12 +218,14 @@ function NotesPageContent() {
     return map;
   }, [courses]);
 
-  // Pre-compute stripped plain text once per sessions update
+  // Pre-compute stripped plain text and stats once per sessions update
   const preparedNotes = React.useMemo(() => {
     return sessions
       .map((sessionItem) => {
-        const plainContent = stripHtml(sessionItem.content);
-        const plainNote = stripHtml(sessionItem.personalNote);
+        const plainContent = htmlToPlainText(sessionItem.content);
+        const plainNote = htmlToPlainText(sessionItem.personalNote);
+        const lectureStats = getNoteStats(sessionItem.content);
+        const personalStats = getNoteStats(sessionItem.personalNote);
         const course = sessionItem.course || courseMap.get(sessionItem.courseId);
         const haystack = [
           plainContent,
@@ -206,17 +241,19 @@ function NotesPageContent() {
           course,
           plainContent,
           plainNote,
+          words: lectureStats.words + personalStats.words,
+          tasksTotal: lectureStats.tasksTotal + personalStats.tasksTotal,
+          tasksDone: lectureStats.tasksDone + personalStats.tasksDone,
           haystack,
           timestamp: new Date(sessionItem.date).getTime(),
         };
       })
-      .filter((entry) => Boolean(entry.plainContent || entry.plainNote))
-      .sort((a, b) => b.timestamp - a.timestamp);
+      .filter((entry) => Boolean(entry.plainContent || entry.plainNote));
   }, [sessions, courseMap]);
 
   const filteredNotes = React.useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
-    return preparedNotes.filter((entry) => {
+    const list = preparedNotes.filter((entry) => {
       if (courseFilter !== 'all' && entry.sessionItem.courseId !== courseFilter) {
         return false;
       }
@@ -225,7 +262,118 @@ function NotesPageContent() {
       if (q && !entry.haystack.includes(q)) return false;
       return true;
     });
-  }, [preparedNotes, courseFilter, kindFilter, debouncedSearch]);
+
+    return [...list].sort((a, b) => {
+      if (sortMode === 'oldest') return a.timestamp - b.timestamp;
+      if (sortMode === 'course') {
+        const nameA = a.course?.name || '';
+        const nameB = b.course?.name || '';
+        const cmp = nameA.localeCompare(nameB, 'vi');
+        return cmp !== 0 ? cmp : b.timestamp - a.timestamp;
+      }
+      return b.timestamp - a.timestamp;
+    });
+  }, [preparedNotes, courseFilter, kindFilter, debouncedSearch, sortMode]);
+
+  const handleOpenNewNotePicker = async (open: boolean) => {
+    setNewNotePopoverOpen(open);
+    if (!open || allSessions.length > 0 || loadingAllSessions) return;
+    setLoadingAllSessions(true);
+    try {
+      const res = await fetch('/api/sessions');
+      if (res.ok) {
+        const data = await res.json();
+        setAllSessions(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      toast.error('Không thể tải danh sách buổi học');
+    } finally {
+      setLoadingAllSessions(false);
+    }
+  };
+
+  const pickerSessions = React.useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    const notedIds = new Set(preparedNotes.map((n) => n.sessionItem.id));
+    const filtered = allSessions.filter((s) => {
+      if (!q) return true;
+      const c = s.course || courseMap.get(s.courseId);
+      return [c?.name || '', c?.courseCode || '', formatShortDate(s.date)]
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+    const todayKey = toVnDateString(new Date());
+    return [...filtered]
+      .sort((a, b) => {
+        const aNoted = notedIds.has(a.id) ? 1 : 0;
+        const bNoted = notedIds.has(b.id) ? 1 : 0;
+        if (aNoted !== bNoted) return aNoted - bNoted;
+        const aDist = Math.abs(
+          new Date(toVnDateString(a.date)).getTime() - new Date(todayKey).getTime()
+        );
+        const bDist = Math.abs(
+          new Date(toVnDateString(b.date)).getTime() - new Date(todayKey).getTime()
+        );
+        return aDist - bDist;
+      })
+      .slice(0, 20);
+  }, [allSessions, pickerQuery, preparedNotes, courseMap]);
+
+  const handleQuickCopy = async (
+    e: React.MouseEvent,
+    sessionItem: SessionDetailData,
+    course: CourseFilterOption | undefined,
+    plainContent: string,
+    plainNote: string
+  ) => {
+    e.stopPropagation();
+    const parts: string[] = [];
+    if (course?.name) {
+      parts.push(
+        `${course.name} (${formatShortDate(sessionItem.date)} ${sessionItem.startTime}-${sessionItem.endTime})`
+      );
+    }
+    if (plainContent) parts.push(`Nội dung buổi học:\n${plainContent}`);
+    if (plainNote) parts.push(`Ghi chú cá nhân:\n${plainNote}`);
+    try {
+      await navigator.clipboard.writeText(parts.join('\n\n'));
+      toast.success('Đã sao chép ghi chú vào clipboard');
+    } catch {
+      toast.error('Trình duyệt không cho phép sao chép');
+    }
+  };
+
+  const handleQuickDownloadMd = (
+    e: React.MouseEvent,
+    sessionItem: SessionDetailData,
+    course: CourseFilterOption | undefined
+  ) => {
+    e.stopPropagation();
+    const md = buildSessionMarkdownExport({
+      courseName: course?.name,
+      courseCode: course?.courseCode,
+      dateLabel: formatDate(sessionItem.date),
+      startTime: sessionItem.startTime,
+      endTime: sessionItem.endTime,
+      room: sessionItem.room,
+      contentHtml: sessionItem.content,
+      personalNoteHtml: sessionItem.personalNote,
+    });
+    const filename = sanitizeMarkdownFilename(
+      `${course?.courseCode || course?.name || 'buoi-hoc'}-${toVnDateString(sessionItem.date)}`
+    );
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    toast.success(`Đã tải file ${filename}`);
+  };
 
   const hasActiveFilters =
     Boolean(searchQuery.trim()) || courseFilter !== 'all' || kindFilter !== 'all';
@@ -247,12 +395,77 @@ function NotesPageContent() {
             Tra cứu nhanh nội dung bài giảng và ghi chú cá nhân. Nhấn vào thẻ để xem hoặc chỉnh sửa.
           </p>
         </div>
-        <Button asChild variant="outline" size="sm" className="gap-1.5 self-start sm:self-auto">
-          <Link href="/schedule">
-            <Calendar className="h-4 w-4" />
-            Mở Thời khóa biểu
-          </Link>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <Popover open={newNotePopoverOpen} onOpenChange={handleOpenNewNotePicker}>
+            <PopoverTrigger asChild>
+              <Button size="sm" className="gap-1.5">
+                <Plus className="h-4 w-4" />
+                Ghi chú buổi học mới
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 p-3 space-y-2.5">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium">Chọn buổi học để ghi chú</p>
+                <p className="text-xs text-muted-foreground">
+                  Ưu tiên các buổi gần nhất chưa có ghi chép.
+                </p>
+              </div>
+              <Input
+                value={pickerQuery}
+                onChange={(e) => setPickerQuery(e.target.value)}
+                placeholder="Tìm tên môn, mã HP, ngày..."
+                aria-label="Tìm buổi học"
+                className="h-8 text-xs"
+              />
+              <div className="max-h-60 overflow-y-auto space-y-1 pr-0.5">
+                {loadingAllSessions ? (
+                  <p className="py-4 text-center text-xs text-muted-foreground">
+                    Đang tải danh sách buổi học...
+                  </p>
+                ) : pickerSessions.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-muted-foreground">
+                    Không tìm thấy buổi học phù hợp.
+                  </p>
+                ) : (
+                  pickerSessions.map((s) => {
+                    const c = s.course || courseMap.get(s.courseId);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setNewNotePopoverOpen(false);
+                          setSelectedSessionId(s.id);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent transition-colors"
+                      >
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: c?.color || '#3b82f6' }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium truncate">
+                            {c?.name || 'Buổi học'}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground tabular-nums">
+                            {formatShortDate(s.date)} • {s.startTime}–{s.endTime}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <Button asChild variant="outline" size="sm" className="gap-1.5">
+            <Link href="/schedule">
+              <Calendar className="h-4 w-4" />
+              Mở Thời khóa biểu
+            </Link>
+          </Button>
+        </div>
       </div>
 
       {/* Search & Filters */}
@@ -296,6 +509,20 @@ function NotesPageContent() {
                   </div>
                 </SelectItem>
               ))}
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={sortMode}
+            onValueChange={(v) => setSortMode(v as NoteSortMode)}
+          >
+            <SelectTrigger className="w-full sm:w-[165px]" aria-label="Sắp xếp ghi chú">
+              <SelectValue placeholder="Sắp xếp" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="newest">Mới nhất</SelectItem>
+              <SelectItem value="oldest">Cũ nhất</SelectItem>
+              <SelectItem value="course">Theo môn học</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -420,7 +647,8 @@ function NotesPageContent() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredNotes.map(({ sessionItem, course, plainContent, plainNote }) => {
+          {filteredNotes.map(
+            ({ sessionItem, course, plainContent, plainNote, words, tasksTotal, tasksDone }) => {
             const statusInfo =
               STATUS_BADGES[sessionItem.status] || STATUS_BADGES.upcoming;
             const accentColor = course?.color || '#3b82f6';
@@ -488,7 +716,7 @@ function NotesPageContent() {
                         Nội dung buổi học
                       </div>
                       <p className="text-xs sm:text-sm text-foreground/90 line-clamp-3 whitespace-pre-line">
-                        {plainContent}
+                        {renderHighlightedText(plainContent, debouncedSearch)}
                       </p>
                     </div>
                   )}
@@ -500,10 +728,55 @@ function NotesPageContent() {
                         Ghi chú cá nhân
                       </div>
                       <p className="text-xs text-foreground/85 line-clamp-2 whitespace-pre-line">
-                        {plainNote}
+                        {renderHighlightedText(plainNote, debouncedSearch)}
                       </p>
                     </div>
                   )}
+
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/50 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                      <span>{words} từ</span>
+                      {tasksTotal > 0 && (
+                        <Badge
+                          variant="secondary"
+                          className={cn(
+                            'text-[10px] px-1.5 py-0 font-medium',
+                            tasksDone === tasksTotal &&
+                              'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          )}
+                        >
+                          ✓ {tasksDone}/{tasksTotal} việc
+                        </Badge>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                        aria-label={`Sao chép ghi chú ${course?.name || 'Buổi học'}`}
+                        title="Sao chép nhanh"
+                        onClick={(e) =>
+                          void handleQuickCopy(e, sessionItem, course, plainContent, plainNote)
+                        }
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                        aria-label={`Tải Markdown ${course?.name || 'Buổi học'}`}
+                        title="Tải file .md"
+                        onClick={(e) => handleQuickDownloadMd(e, sessionItem, course)}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
                 </CardContent>
               </Card>
             );

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
+import { detectGradingScheme, serializeGradingScheme } from '@/lib/utils';
 import { courseSchema } from '@/lib/validations';
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -56,6 +57,7 @@ export async function PUT(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'Học kỳ không tồn tại' }, { status: 404 });
     }
 
+    const normalizedGradingScheme = detectGradingScheme(parsed.gradingBreakdown);
     const updated = await prisma.course.update({
       where: { id },
       data: {
@@ -70,7 +72,9 @@ export async function PUT(req: NextRequest, context: RouteContext) {
         majorAssignmentNote: parsed.majorAssignmentNote?.trim() || null,
         examFormat: parsed.examFormat?.trim() || null,
         examNotes: parsed.examNotes?.trim() || null,
-        gradingBreakdown: parsed.gradingBreakdown?.trim() || null,
+        gradingBreakdown: normalizedGradingScheme
+          ? serializeGradingScheme(normalizedGradingScheme)
+          : null,
       },
       include: {
         schedules: true,

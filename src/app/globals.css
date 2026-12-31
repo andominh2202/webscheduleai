@@ -461,6 +461,18 @@
   @apply text-sm font-semibold tracking-tight text-foreground mt-2.5 mb-1;
 }
 
+.tiptap hr {
+  @apply my-3 border-t border-border;
+}
+
+.tiptap ul:not([data-type='taskList']) {
+  @apply list-disc pl-5 my-1.5 space-y-0.5;
+}
+
+.tiptap ol {
+  @apply list-decimal pl-5 my-1.5 space-y-0.5;
+}
+
 .tiptap blockquote {
   @apply border-l-2 border-primary/60 bg-muted/40 pl-3 py-1 my-2 italic text-muted-foreground rounded-r-md;
 }
