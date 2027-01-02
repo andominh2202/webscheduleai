@@ -53,6 +53,7 @@ import type { HolidayRecord } from '@/lib/vn-holidays';
 import { DayViewSkeleton } from '@/components/schedule/day-view';
 import { WeekViewSkeleton, type WeekViewSession } from '@/components/schedule/week-view';
 import { ScheduleImportDialog } from '@/components/schedule/schedule-import-dialog';
+import { HolidayManagerDialog } from '@/components/schedule/holiday-manager-dialog';
 import {
   MonthViewSkeleton,
   type MonthViewAssignment,
@@ -63,14 +64,6 @@ import { ListViewSkeleton, type ListViewCourse } from '@/components/schedule/lis
 const DayView = dynamic(
   () => import('@/components/schedule/day-view').then((m) => m.DayView),
   { ssr: false, loading: () => <DayViewSkeleton /> }
-);
-
-const HolidayManagerDialog = dynamic(
-  () =>
-    import('@/components/schedule/holiday-manager-dialog').then(
-      (m) => m.HolidayManagerDialog
-    ),
-  { ssr: false }
 );
 
 const WeekView = dynamic(
@@ -563,6 +556,15 @@ export default function SchedulePage() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
+                  window.location.href = '/api/export/excel?format=csv';
+                }}
+                className="gap-2 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-teal-600" />
+                <span>Xuất file CSV (.csv)</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
                   window.location.href = '/api/export/ics';
                 }}
                 className="gap-2 cursor-pointer"
@@ -735,6 +737,8 @@ export default function SchedulePage() {
           <div className={activeTab === 'week' ? 'block' : 'hidden'}>
             <WeekView
               sessions={filteredRangeSessions}
+              holidays={holidays}
+              showHolidaySessions={selectedStatus === 'holiday'}
               loading={loadingSessions}
               active={activeTab === 'week'}
               selectedSessionId={selectedSessionId}
@@ -757,6 +761,8 @@ export default function SchedulePage() {
           <div className={activeTab === 'month' ? 'block' : 'hidden'}>
             <MonthView
               sessions={filteredRangeSessions}
+              holidays={holidays}
+              showHolidaySessions={selectedStatus === 'holiday'}
               assignments={filteredAssignments}
               exams={filteredExams}
               loading={loadingSessions}
@@ -810,14 +816,12 @@ export default function SchedulePage() {
         />
       )}
 
-      {/* Holiday & Tet Manager Dialog */}
-      {holidayOpen && (
-        <HolidayManagerDialog
-          open={holidayOpen}
-          onOpenChange={setHolidayOpen}
-          onChanged={handleRefresh}
-        />
-      )}
+      {/* Holiday & Tet Manager Dialog (statically imported & mounted so first click opens reliably in every view) */}
+      <HolidayManagerDialog
+        open={holidayOpen}
+        onOpenChange={setHolidayOpen}
+        onChanged={handleRefresh}
+      />
 
       {/* Quick Schedule Guide Dialog */}
       <Dialog open={guideOpen} onOpenChange={setGuideOpen}>

@@ -1,11 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Papa from 'papaparse';
 import {
   AlertCircle,
+  AlertTriangle,
   CalendarPlus,
   CheckCircle2,
   ClipboardPaste,
+  Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
@@ -16,6 +19,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Upload,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -31,7 +35,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { VnDateInput } from '@/components/ui/vn-date-input';
 import { toast } from '@/components/ui/toast';
-import { cn } from '@/lib/utils';
+import { cn, getDayName } from '@/lib/utils';
 import {
   isValidDateRange,
   isValidIsoDate,
@@ -42,6 +46,9 @@ import {
   detectShiftFromTime,
   getDateRangeFromWeekRange,
   getWeekOfYearFromIsoDate,
+  parseImportedDate,
+  parseImportedDay,
+  parseImportedTime,
 } from '@/lib/schedule-import';
 
 export interface ClassPeriod {
@@ -145,6 +152,44 @@ interface ScheduleImportDialogProps {
   onOpenManual: () => void;
 }
 
+interface SpreadsheetPreviewRow {
+  rowNumber: number;
+  name: string;
+  courseCode: string;
+  dayLabel: string;
+  timeLabel: string;
+  room: string;
+  error: string | null;
+}
+
+const REQUIRED_SPREADSHEET_FIELD_GROUPS: Array<{ label: string; aliases: string[] }> = [
+  { label: 'Tên môn học', aliases: ['Tên môn học', 'Ten mon hoc', 'name', 'CourseName'] },
+  { label: 'Mã học phần', aliases: ['Mã học phần', 'Ma hoc phan', 'courseCode', 'Code'] },
+  { label: 'Thứ', aliases: ['Thứ', 'Thu', 'dayOfWeek', 'Tên thứ'] },
+  { label: 'Giờ bắt đầu', aliases: ['Giờ bắt đầu', 'Gio bat dau', 'startTime'] },
+  { label: 'Giờ kết thúc', aliases: ['Giờ kết thúc', 'Gio ket thuc', 'endTime'] },
+];
+
+function getSpreadsheetCell(row: Record<string, unknown>, keys: string[]): string {
+  for (const k of keys) {
+    const val = row[k];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      return String(val).trim();
+    }
+  }
+  return '';
+}
+
+function formatPreviewExcelCell(value: unknown): unknown {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getUTCFullYear();
+    const month = String(value.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(value.getUTCDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+  return value;
+}
+
 export function ScheduleImportDialog({
   open,
   onOpenChange,
@@ -158,6 +203,10 @@ export function ScheduleImportDialog({
   const [importBusy, setImportBusy] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importResult, setImportResult] = useState<string>('');
+  const [parsingSpreadsheet, setParsingSpreadsheet] = useState(false);
+  const [spreadsheetError, setSpreadsheetError] = useState<string>('');
+  const [missingHeaders, setMissingHeaders] = useState<string[]>([]);
+  const [spreadsheetPreview, setSpreadsheetPreview] = useState<SpreadsheetPreviewRow[]>([]);
 
   const [imageRows, setImageRows] = useState<RecognizedImageRow[]>([]);
   const [imageBusy, setImageBusy] = useState(false);
@@ -263,7 +312,12 @@ export function ScheduleImportDialog({
         formData.append('mode', 'schedule');
         const res = await fetch('/api/import/image', { method: 'POST', body: formData });
         const data = await res.json().catch(() => null);
-        if (!res.ok) throw new Error(data?.error || 'Không thể đọc ảnh thời khóa biểu.');
+        if (!res.ok) {
+          throw new Error(
+            data?.error ||
+              'Hệ thống AI OCR đang bận hoặc tạm gián đoạn. Ảnh của bạn vẫn được giữ nguyên — hãy nhấn "Thử lại quét OCR".'
+          );
+        }
 
         const nextRows: RecognizedImageRow[] = (data.rows || []).map(
           (row: RecognizedImageRow) => {
@@ -540,8 +594,176 @@ export function ScheduleImportDialog({
     }
   };
 
+  const handleDownloadSampleCsv = () => {
+    const csvContent =
+      '\uFEFF' +
+      [
+        'Tên môn học,Mã học phần,Giảng viên,Số tín chỉ,Thứ,Giờ bắt đầu,Giờ kết thúc,Tiết bắt đầu,Số tiết,Phòng học,Địa điểm,Từ ngày,Đến ngày,Loại tuần',
+        'Lập trình Web nâng cao,IT4409,TS. Trần Minh Tuấn,3,Thứ 2,07:30,09:30,1,2,B1-302,Cơ sở 1,,,all',
+        'Trí tuệ nhân tạo,IT3160,PGS. Lê Thị Lan,3,Thứ 4,13:30,16:00,6,3,D3-201,Cơ sở 1,,,odd',
+      ].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'mau-thoikhoabieu.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast.success('Đã tải tệp mẫu mau-thoikhoabieu.csv');
+  };
+
+  const clearSpreadsheetSelection = () => {
+    setImportFile(null);
+    setImportResult('');
+    setSpreadsheetError('');
+    setMissingHeaders([]);
+    setSpreadsheetPreview([]);
+    if (excelInputRef.current) excelInputRef.current.value = '';
+  };
+
+  const handleSelectSpreadsheet = async (file: File | null) => {
+    setImportResult('');
+    setSpreadsheetError('');
+    setMissingHeaders([]);
+    setSpreadsheetPreview([]);
+    if (!file) {
+      setImportFile(null);
+      return;
+    }
+
+    const lowerName = file.name.toLowerCase();
+    if (lowerName.endsWith('.xls')) {
+      setImportFile(null);
+      setSpreadsheetError(
+        'Định dạng .xls cũ không còn được hỗ trợ vì lý do bảo mật. Vui lòng lưu tệp thành .xlsx hoặc .csv rồi chọn lại.'
+      );
+      return;
+    }
+    if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.xlsx')) {
+      setImportFile(null);
+      setSpreadsheetError('Chỉ hỗ trợ tệp bảng tính .xlsx hoặc .csv.');
+      return;
+    }
+    if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+      setImportFile(null);
+      setSpreadsheetError('Tệp rỗng hoặc vượt quá giới hạn 5 MB.');
+      return;
+    }
+
+    setImportFile(file);
+    setParsingSpreadsheet(true);
+
+    try {
+      let headers: string[] = [];
+      let rawRows: Array<Record<string, unknown>> = [];
+
+      if (lowerName.endsWith('.csv')) {
+        const text = (await file.text()).replace(/^\uFEFF/, '');
+        const parsed = Papa.parse<Record<string, unknown>>(text, {
+          header: true,
+          skipEmptyLines: true,
+          transformHeader: (h) => h.replace(/^\uFEFF/, '').trim(),
+        });
+        headers = (parsed.meta.fields || []).map((h) => h.trim()).filter(Boolean);
+        rawRows = parsed.data;
+      } else {
+        const { readSheet } = await import('read-excel-file/browser');
+        const matrix = await readSheet(file);
+        if (matrix.length > 0) {
+          headers = matrix[0].map((c) => String(c ?? '').trim()).filter(Boolean);
+          const rawHeaderRow = matrix[0].map((c) => String(c ?? '').trim());
+          rawRows = matrix
+            .slice(1)
+            .filter((row) =>
+              row.some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== '')
+            )
+            .map((row) => {
+              const rec: Record<string, unknown> = {};
+              for (let i = 0; i < rawHeaderRow.length; i += 1) {
+                if (rawHeaderRow[i]) rec[rawHeaderRow[i]] = formatPreviewExcelCell(row[i]);
+              }
+              return rec;
+            });
+        }
+      }
+
+      const headerSet = new Set(headers);
+      const missing = REQUIRED_SPREADSHEET_FIELD_GROUPS.filter(
+        (group) => !group.aliases.some((alias) => headerSet.has(alias))
+      ).map((group) => group.label);
+
+      setMissingHeaders(missing);
+
+      if (rawRows.length === 0) {
+        setSpreadsheetError('Tệp không có dòng dữ liệu nào để xem trước.');
+        return;
+      }
+
+      const preview: SpreadsheetPreviewRow[] = rawRows.map((row, idx) => {
+        const rowNumber = idx + 2;
+        const name = getSpreadsheetCell(row, ['Tên môn học', 'Ten mon hoc', 'name', 'CourseName']);
+        const courseCode = getSpreadsheetCell(row, ['Mã học phần', 'Ma hoc phan', 'courseCode', 'Code']);
+        const dayRaw = getSpreadsheetCell(row, ['Thứ', 'Thu', 'dayOfWeek', 'Tên thứ']);
+        const day = parseImportedDay(dayRaw);
+        const startTime = parseImportedTime(
+          getSpreadsheetCell(row, ['Giờ bắt đầu', 'Gio bat dau', 'startTime'])
+        );
+        const endTime = parseImportedTime(
+          getSpreadsheetCell(row, ['Giờ kết thúc', 'Gio ket thuc', 'endTime'])
+        );
+        const startRaw = getSpreadsheetCell(row, ['Từ ngày', 'Tu ngay', 'startDate']);
+        const endRaw = getSpreadsheetCell(row, ['Đến ngày', 'Den ngay', 'endDate']);
+        const from = startRaw ? parseImportedDate(startRaw) : null;
+        const to = endRaw ? parseImportedDate(endRaw) : null;
+        const room = getSpreadsheetCell(row, ['Phòng học', 'Phong hoc', 'room']);
+
+        let error: string | null = null;
+        if (!name) error = 'Thiếu tên môn học';
+        else if (!courseCode) error = 'Thiếu mã học phần';
+        else if (day === null) error = `Thứ không hợp lệ (${dayRaw || 'trống'})`;
+        else if (!startTime || !endTime || startTime >= endTime) {
+          error = 'Giờ học không hợp lệ (HH:mm, kết thúc > bắt đầu)';
+        } else if ((startRaw && !from) || (endRaw && !to) || (from && to && from > to)) {
+          error = 'Khoảng ngày không hợp lệ (DD/MM/YYYY)';
+        }
+
+        return {
+          rowNumber,
+          name: name || '—',
+          courseCode: courseCode || '—',
+          dayLabel: day !== null ? getDayName(day) : dayRaw || '—',
+          timeLabel: startTime && endTime ? `${startTime}–${endTime}` : '—',
+          room: room || '—',
+          error,
+        };
+      });
+
+      setSpreadsheetPreview(preview);
+    } catch {
+      setSpreadsheetError('Không thể đọc tệp Excel/CSV. Hãy kiểm tra lại định dạng và bảng mã UTF-8.');
+    } finally {
+      setParsingSpreadsheet(false);
+    }
+  };
+
+  const spreadsheetInvalidCount = useMemo(
+    () => spreadsheetPreview.filter((row) => Boolean(row.error)).length,
+    [spreadsheetPreview]
+  );
+
+  const canConfirmSpreadsheetImport =
+    Boolean(importFile) &&
+    !parsingSpreadsheet &&
+    !importBusy &&
+    !spreadsheetError &&
+    missingHeaders.length === 0 &&
+    spreadsheetPreview.length > 0 &&
+    spreadsheetInvalidCount === 0;
+
   const handleExcelImport = async () => {
-    if (!importFile) return;
+    if (!importFile || !canConfirmSpreadsheetImport) return;
     setImportBusy(true);
     setImportResult('');
     try {
@@ -557,6 +779,8 @@ export function ScheduleImportDialog({
       );
       toast.success('Đã nhập thời khóa biểu từ tệp!');
       setImportFile(null);
+      setSpreadsheetPreview([]);
+      setMissingHeaders([]);
       if (excelInputRef.current) excelInputRef.current.value = '';
       await onImported();
     } catch (error) {
@@ -858,16 +1082,31 @@ export function ScheduleImportDialog({
               {ocrError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                  className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div className="space-y-1">
-                    <p className="font-semibold">Không thể nhận diện ảnh</p>
-                    <p>{ocrError}</p>
-                    <p className="text-[11px] opacity-90">
-                      Gợi ý: Chụp rõ nét bảng thời khóa biểu, tránh bị mờ hoặc cắt chữ, sau đó chọn lại ảnh hoặc dán ảnh khác.
-                    </p>
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div className="space-y-1">
+                      <p className="font-semibold">Không thể nhận diện ảnh</p>
+                      <p>{ocrError}</p>
+                      <p className="text-[11px] opacity-90">
+                        Ảnh đã chọn vẫn được giữ nguyên. Bạn có thể nhấn thử lại, chụp sát vùng bảng hơn hoặc chuyển sang tab Excel / CSV.
+                      </p>
+                    </div>
                   </div>
+                  {selectedImages.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={imageBusy}
+                      onClick={() => void handleImageRecognize()}
+                      className="h-7 shrink-0 gap-1.5 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive self-end sm:self-center"
+                    >
+                      <RefreshCw className={cn('h-3.5 w-3.5', imageBusy && 'animate-spin')} />
+                      <span>Thử lại quét OCR</span>
+                    </Button>
+                  )}
                 </div>
               )}
 
@@ -1268,38 +1507,215 @@ export function ScheduleImportDialog({
           )}
 
           {importModalTab === 'excel' && (
-            <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
-              <div className="space-y-1">
-                <p className="text-sm font-semibold">Nhập từ tệp Excel (.xlsx) hoặc CSV</p>
-                <p className="text-xs text-muted-foreground">
-                  Tải lên tệp bảng tính chứa danh sách môn học và lịch học để tạo hàng loạt.
-                </p>
+            <div className="space-y-3.5 rounded-xl border bg-muted/20 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold">Nhập từ tệp Excel (.xlsx) hoặc CSV</p>
+                  <p className="text-xs text-muted-foreground">
+                    Hệ thống tự động xem trước, kiểm tra tên cột &amp; định dạng dữ liệu và ghi nguyên tử vào cơ sở dữ liệu.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleDownloadSampleCsv}
+                  className="h-8 gap-1.5 text-xs shrink-0 bg-background"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Tải file mẫu CSV</span>
+                </Button>
               </div>
+
               <input
                 ref={excelInputRef}
                 type="file"
                 accept=".xlsx,.csv"
                 aria-label="Chọn tệp Excel hoặc CSV"
-                className="block w-full text-xs sm:text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-secondary-foreground"
+                className="hidden"
+                disabled={importBusy || parsingSpreadsheet}
                 onChange={(event) => {
-                  setImportFile(event.target.files?.[0] || null);
-                  setImportResult('');
+                  const picked = event.target.files?.[0] || null;
+                  event.currentTarget.value = '';
+                  void handleSelectSpreadsheet(picked);
                 }}
               />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-muted-foreground/35 bg-background p-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileSpreadsheet className="h-5 w-5 text-emerald-600 shrink-0" />
+                  <div className="min-w-0">
+                    {importFile ? (
+                      <>
+                        <p className="text-xs sm:text-sm font-medium truncate">
+                          {importFile.name}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                          {(importFile.size / 1024).toFixed(1)} KB
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-xs sm:text-sm font-medium text-foreground">
+                          Chưa chọn tệp nào
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Hỗ trợ .xlsx và .csv (UTF-8, tối đa 5 MB)
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={importBusy || parsingSpreadsheet}
+                    onClick={() => excelInputRef.current?.click()}
+                    className="h-8 gap-1.5 text-xs"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{importFile ? 'Đổi tệp khác' : 'Chọn tệp Excel / CSV'}</span>
+                  </Button>
+                  {importFile && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={importBusy || parsingSpreadsheet}
+                      onClick={clearSpreadsheetSelection}
+                      aria-label="Xóa tệp đã chọn"
+                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+
               <div className="rounded-lg border bg-background p-2.5 text-xs text-muted-foreground space-y-1">
                 <p>
                   <span className="font-semibold text-foreground">Cột bắt buộc:</span> Tên môn học, Mã học phần, Thứ, Giờ bắt đầu, Giờ kết thúc.
                 </p>
                 <p>
-                  <span className="font-semibold text-foreground">Tùy chọn:</span> Phòng học, Từ ngày, Đến ngày, Loại tuần.
+                  <span className="font-semibold text-foreground">Tùy chọn:</span> Giảng viên, Số tín chỉ, Phòng học, Địa điểm, Từ ngày, Đến ngày, Loại tuần.
                 </p>
               </div>
+
+              {parsingSpreadsheet && (
+                <div className="flex items-center justify-center gap-2 py-3 text-xs text-primary font-medium">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Đang kiểm tra cột và xem trước dữ liệu tệp...</span>
+                </div>
+              )}
+
+              {spreadsheetError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{spreadsheetError}</span>
+                </div>
+              )}
+
+              {missingHeaders.length > 0 && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Thiếu cột bắt buộc trong tệp:</p>
+                    <p>{missingHeaders.join(', ')}. Hãy tải file mẫu CSV để đối chiếu tên cột.</p>
+                  </div>
+                </div>
+              )}
+
+              {spreadsheetPreview.length > 0 && (
+                <div className="space-y-2 rounded-lg border bg-background p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-foreground">
+                      Xem trước dữ liệu ({spreadsheetPreview.length} dòng)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      >
+                        Hợp lệ: {spreadsheetPreview.length - spreadsheetInvalidCount}
+                      </Badge>
+                      {spreadsheetInvalidCount > 0 && (
+                        <Badge variant="destructive" className="text-[10px]">
+                          Lỗi: {spreadsheetInvalidCount}
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-52 overflow-auto rounded border">
+                    <table className="w-full text-left text-[11px] border-collapse">
+                      <thead className="bg-muted/60 sticky top-0 text-muted-foreground">
+                        <tr>
+                          <th className="px-2 py-1.5 font-semibold">Dòng</th>
+                          <th className="px-2 py-1.5 font-semibold">Môn học</th>
+                          <th className="px-2 py-1.5 font-semibold">Mã HP</th>
+                          <th className="px-2 py-1.5 font-semibold">Thứ</th>
+                          <th className="px-2 py-1.5 font-semibold">Giờ</th>
+                          <th className="px-2 py-1.5 font-semibold">Trạng thái</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/70">
+                        {spreadsheetPreview.slice(0, 20).map((row) => (
+                          <tr
+                            key={row.rowNumber}
+                            className={cn(row.error && 'bg-destructive/5')}
+                          >
+                            <td className="px-2 py-1.5 tabular-nums text-muted-foreground">
+                              {row.rowNumber}
+                            </td>
+                            <td className="px-2 py-1.5 font-medium max-w-[160px] truncate">
+                              {row.name}
+                            </td>
+                            <td className="px-2 py-1.5 font-mono">{row.courseCode}</td>
+                            <td className="px-2 py-1.5 whitespace-nowrap">{row.dayLabel}</td>
+                            <td className="px-2 py-1.5 tabular-nums whitespace-nowrap">
+                              {row.timeLabel}
+                            </td>
+                            <td className="px-2 py-1.5">
+                              {row.error ? (
+                                <span className="text-destructive font-medium">{row.error}</span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Hợp lệ
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {spreadsheetPreview.length > 20 && (
+                    <p className="text-[11px] text-muted-foreground">
+                      Đang hiển thị 20/{spreadsheetPreview.length} dòng đầu tiên (toàn bộ {spreadsheetPreview.length} dòng đều đã được kiểm tra).
+                    </p>
+                  )}
+                </div>
+              )}
+
               <Button
-                disabled={!importFile || importBusy}
+                disabled={!canConfirmSpreadsheetImport}
                 onClick={handleExcelImport}
                 className="w-full"
               >
-                {importBusy ? 'Đang nhập...' : 'Xác nhận nhập tệp'}
+                {importBusy
+                  ? 'Đang nhập nguyên tử vào hệ thống...'
+                  : spreadsheetPreview.length > 0 && spreadsheetInvalidCount === 0
+                    ? `Xác nhận nhập tệp (${spreadsheetPreview.length} dòng)`
+                    : 'Xác nhận nhập tệp'}
               </Button>
             </div>
           )}

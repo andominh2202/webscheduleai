@@ -68,13 +68,14 @@ export async function GET() {
       prisma.courseSession.count({
         where: {
           course: courseWhere,
-          status: { not: 'cancelled' },
+          status: { notIn: ['cancelled', 'holiday'] },
           date: { gte: weekBounds.start, lte: weekBounds.end },
         },
       }),
       prisma.courseSession.findMany({
         where: {
           course: courseWhere,
+          status: { notIn: ['cancelled', 'holiday'] },
           date: { gte: todayBounds.start, lte: todayBounds.end },
         },
         select: sessionSummarySelect,
@@ -83,7 +84,7 @@ export async function GET() {
       prisma.courseSession.findMany({
         where: {
           course: courseWhere,
-          status: { not: 'cancelled' },
+          status: { notIn: ['cancelled', 'holiday'] },
           date: { gte: todayBounds.start },
         },
         select: sessionSummarySelect,
@@ -149,7 +150,7 @@ export async function GET() {
         by: ['status'],
         where: {
           course: courseWhere,
-          status: { not: 'cancelled' },
+          status: { notIn: ['cancelled', 'holiday'] },
         },
         _count: { _all: true },
       }),

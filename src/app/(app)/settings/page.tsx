@@ -123,6 +123,7 @@ export default function SettingsPage() {
 
   const [calendarToken, setCalendarToken] = React.useState<string>('');
   const [accountName, setAccountName] = React.useState<string>('');
+  const [initialAccountName, setInitialAccountName] = React.useState<string>('');
   const [accountUsername, setAccountUsername] = React.useState<string>('');
   const [currentPassword, setCurrentPassword] = React.useState<string>('');
   const [newPassword, setNewPassword] = React.useState<string>('');
@@ -187,7 +188,9 @@ export default function SettingsPage() {
     ]).then(([gStatus, accData]) => {
       if (gStatus) setGoogleStatus(gStatus);
       if (accData) {
-        setAccountName(accData.name || '');
+        const loadedName = accData.name || '';
+        setAccountName(loadedName);
+        setInitialAccountName(loadedName);
         setAccountUsername(accData.username || '');
         setCalendarToken(accData.calendarToken || '');
       }
@@ -246,9 +249,9 @@ export default function SettingsPage() {
     const csvContent =
       '\uFEFF' +
       [
-        'Tên môn học,Mã học phần,Giảng viên,Số tín chỉ,Thứ,Giờ bắt đầu,Giờ kết thúc,Tiết bắt đầu,Số tiết,Phòng học,Địa điểm,Loại tuần',
-        'Lập trình Web nâng cao,IT4409,TS. Trần Minh Tuấn,3,2,07:30,09:30,1,2,B1-302,Cơ sở 1,all',
-        'Trí tuệ nhân tạo,IT3160,PGS. Lê Thị Lan,3,4,13:30,16:00,6,3,D3-201,Cơ sở 1,odd',
+        'Tên môn học,Mã học phần,Giảng viên,Số tín chỉ,Thứ,Giờ bắt đầu,Giờ kết thúc,Tiết bắt đầu,Số tiết,Phòng học,Địa điểm,Từ ngày,Đến ngày,Loại tuần',
+        'Lập trình Web nâng cao,IT4409,TS. Trần Minh Tuấn,3,Thứ 2,07:30,09:30,1,2,B1-302,Cơ sở 1,,,all',
+        'Trí tuệ nhân tạo,IT3160,PGS. Lê Thị Lan,3,Thứ 4,13:30,16:00,6,3,D3-201,Cơ sở 1,,,odd',
       ].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -381,6 +384,9 @@ export default function SettingsPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Không thể cập nhật tài khoản');
+      const savedName = accountName.trim();
+      setInitialAccountName(savedName);
+      setAccountName(savedName);
       setCurrentPassword('');
       setNewPassword('');
       if (data?.passwordChanged) {
@@ -816,8 +822,7 @@ Script.complete();`
               ) : (
                 <div className="rounded-xl border border-dashed p-3.5 text-xs text-muted-foreground space-y-2.5">
                   <p>
-                    Để bật đồng bộ trực tiếp qua Google OAuth, quản trị viên cần cấu hình{' '}
-                    <code>AUTH_GOOGLE_ID</code> và <code>AUTH_GOOGLE_SECRET</code>. Bạn vẫn có thể xuất file <code>.ics</code> chuẩn để nhập vào Google Calendar bất cứ lúc nào.
+                    Tính năng kết nối trực tiếp với Google Calendar hiện chưa được kích hoạt. Bạn vẫn có thể tải tệp lịch chuẩn <code>.ics</code> bên dưới để nhập nhanh vào Google Calendar (mục <em>Cài đặt → Nhập &amp; Xuất</em>) bất cứ lúc nào.
                   </p>
                   <Button
                     type="button"
@@ -984,25 +989,30 @@ Script.complete();`
                   <Label htmlFor="account-new-password" className="text-xs">
                     Mật khẩu mới
                   </Label>
-                  <div className="flex gap-2">
-                    <Input
-                      id="account-new-password"
-                      type="password"
-                      autoComplete="new-password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Tối thiểu 8 ký tự"
-                      className="h-9 text-sm"
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      className="h-9 shrink-0"
-                      disabled={savingAccount}
-                    >
-                      {savingAccount ? 'Đang lưu...' : 'Lưu'}
-                    </Button>
-                  </div>
+                  <Input
+                    id="account-new-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Tối thiểu 8 ký tự"
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex items-center justify-end pt-1">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="h-9 px-5"
+                    disabled={
+                      savingAccount ||
+                      (accountName.trim() === initialAccountName.trim() &&
+                        !currentPassword.trim() &&
+                        !newPassword.trim())
+                    }
+                  >
+                    {savingAccount ? 'Đang lưu...' : 'Lưu thay đổi'}
+                  </Button>
                 </div>
               </form>
             </CardContent>

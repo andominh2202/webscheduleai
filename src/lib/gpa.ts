@@ -64,12 +64,15 @@ export interface SemesterGpaMetric {
   credits: number;
   unstudiedCredits: number;
   gpa4: number | null;
+  gpa10: number | null;
 }
 
 export interface GpaMetrics {
   totalCredits: number;
   totalPoints: number;
   currentCPA: number;
+  currentCPA10: number | null;
+  credits10: number;
   unstudiedCredits: number;
   requiredGPA: number | null;
   status: GpaTargetStatus;
@@ -154,6 +157,8 @@ export function calculateGpaMetrics(
 ): GpaMetrics {
   let totalPoints = 0;
   let totalCredits = 0;
+  let totalPoints10 = 0;
+  let credits10 = 0;
   let unstudiedCredits = 0;
   const semesterMetrics: SemesterGpaMetric[] = [];
 
@@ -172,6 +177,7 @@ export function calculateGpaMetrics(
           credits: cred,
           unstudiedCredits: 0,
           gpa4: cred > 0 ? gpa : null,
+          gpa10: null,
         });
       } else if (cred > 0) {
         unstudiedCredits += cred;
@@ -182,6 +188,7 @@ export function calculateGpaMetrics(
           credits: 0,
           unstudiedCredits: cred,
           gpa4: null,
+          gpa10: null,
         });
       } else {
         semesterMetrics.push({
@@ -191,11 +198,13 @@ export function calculateGpaMetrics(
           credits: 0,
           unstudiedCredits: 0,
           gpa4: null,
+          gpa10: null,
         });
       }
     } else {
       let semCredits = 0;
       let semPoints = 0;
+      let semPoints10 = 0;
 
       for (const sub of sem.subjects) {
         const cred = parsePositiveNumber(sub.credits);
@@ -204,12 +213,17 @@ export function calculateGpaMetrics(
             ? sub.improvedGrade10
             : sub.grade10;
         const info = getGradeInfo(activeGrade10);
+        const parsed10 = parseNonNegativeNumber(activeGrade10);
 
-        if (info && cred > 0) {
+        if (info && cred > 0 && parsed10 !== null && parsed10 <= 10) {
+          const rounded10 = Math.floor(parsed10 * 10 + 0.5) / 10;
           semCredits += cred;
           semPoints += cred * info.gpa4;
+          semPoints10 += cred * rounded10;
           totalCredits += cred;
           totalPoints += cred * info.gpa4;
+          credits10 += cred;
+          totalPoints10 += cred * rounded10;
         }
       }
 
@@ -220,11 +234,13 @@ export function calculateGpaMetrics(
         credits: semCredits,
         unstudiedCredits: 0,
         gpa4: semCredits > 0 ? semPoints / semCredits : null,
+        gpa10: semCredits > 0 ? semPoints10 / semCredits : null,
       });
     }
   }
 
   const currentCPA = totalCredits > 0 ? totalPoints / totalCredits : 0;
+  const currentCPA10 = credits10 > 0 ? totalPoints10 / credits10 : null;
   const EPSILON = 1e-9;
 
   let requiredGPA: number | null = null;
@@ -255,6 +271,8 @@ export function calculateGpaMetrics(
     totalCredits,
     totalPoints,
     currentCPA,
+    currentCPA10,
+    credits10,
     unstudiedCredits,
     requiredGPA,
     status,

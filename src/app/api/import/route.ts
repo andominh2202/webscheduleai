@@ -117,8 +117,12 @@ export async function POST(req: NextRequest) {
 
       try {
         if (fileName.endsWith('.csv')) {
-          const text = new TextDecoder('utf-8').decode(arrayBuffer);
-          const parsed = Papa.parse<RawRow>(text, { header: true, skipEmptyLines: true });
+          const text = new TextDecoder('utf-8').decode(arrayBuffer).replace(/^\uFEFF/, '');
+          const parsed = Papa.parse<RawRow>(text, {
+            header: true,
+            skipEmptyLines: true,
+            transformHeader: (h) => h.replace(/^\uFEFF/, '').trim(),
+          });
           rows = parsed.data;
         } else {
           const rowsMatrix = await readSheet(Buffer.from(arrayBuffer));

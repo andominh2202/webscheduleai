@@ -429,11 +429,22 @@ export default function GpaPage() {
             <GraduationCap className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent className="space-y-1.5">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-bold tracking-tight text-primary">
-                {metrics.currentCPA.toFixed(2)}
-              </span>
-              <span className="text-sm text-muted-foreground">/ 4.0</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-3xl font-bold tracking-tight text-primary tabular-nums">
+                  {metrics.currentCPA.toFixed(2)}
+                </span>
+                <span className="text-sm text-muted-foreground">/ 4.0</span>
+              </div>
+              {metrics.currentCPA10 !== null && (
+                <div className="flex items-baseline gap-1 rounded-md bg-muted/60 px-2 py-0.5 text-xs tabular-nums">
+                  <span className="text-muted-foreground">Hệ 10:</span>
+                  <span className="font-bold text-foreground">
+                    {metrics.currentCPA10.toFixed(2)}
+                  </span>
+                  <span className="text-muted-foreground">/ 10</span>
+                </div>
+              )}
             </div>
             <Badge variant="secondary" className="font-medium">
               {classification}
@@ -614,10 +625,13 @@ export default function GpaPage() {
                         aria-label="Tên học kỳ"
                       />
                       {semMetric && semMetric.credits > 0 && (
-                        <Badge variant="secondary">
+                        <Badge variant="secondary" className="tabular-nums">
                           {semMetric.credits} TC
                           {semMetric.gpa4 !== null
-                            ? ` • GPA ${semMetric.gpa4.toFixed(2)}`
+                            ? ` • Hệ 4: ${semMetric.gpa4.toFixed(2)}`
+                            : ''}
+                          {semMetric.gpa10 !== null
+                            ? ` • Hệ 10: ${semMetric.gpa10.toFixed(2)}`
                             : ''}
                         </Badge>
                       )}

@@ -473,7 +473,7 @@ export async function checkSessionConflicts(
   const sameDaySessions = await prisma.courseSession.findMany({
     where: {
       course: { userId },
-      status: { not: 'cancelled' },
+      status: { notIn: ['cancelled', 'holiday'] },
       date: { gte: startBound, lte: endBound },
       ...(excludeSessionId ? { id: { not: excludeSessionId } } : {}),
     },

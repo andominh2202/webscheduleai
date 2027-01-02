@@ -5,7 +5,9 @@ import { Toaster as SonnerToaster } from 'sonner';
 export function Toaster() {
   return (
     <SonnerToaster
-      position="top-right"
+      position="bottom-right"
+      offset={{ bottom: 20, right: 16 }}
+      mobileOffset={{ bottom: 80, right: 12, left: 12 }}
       gap={8}
       visibleToasts={4}
       toastOptions={{

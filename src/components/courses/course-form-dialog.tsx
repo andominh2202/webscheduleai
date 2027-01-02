@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { useForm, useFieldArray, Controller } from 'react-hook-form';
+import { useForm, useFieldArray, useWatch, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
@@ -258,8 +258,16 @@ export function CourseFormDialog({
 
   const watchedSemesterId = watch('semesterId');
   const watchedColor = watch('color');
-  const watchedSchedules = watch('schedules');
+  const watchedSchedules = useWatch({ control, name: 'schedules' });
   const watchedHasMajor = watch('hasMajorAssignment');
+
+  const scheduleSignature = (watchedSchedules || [])
+    .map((s) => `${s?.dayOfWeek ?? ''}|${s?.startTime ?? ''}|${s?.endTime ?? ''}|${s?.weekType ?? 'all'}|${s?.startDate ?? ''}|${s?.endDate ?? ''}`)
+    .join(';');
+
+  React.useEffect(() => {
+    setConflictWarnings([]);
+  }, [scheduleSignature, watchedSemesterId]);
 
   const selectedSemester = React.useMemo(
     () => semesters.find((s) => s.id === watchedSemesterId) || activeSemester,
@@ -390,14 +398,18 @@ export function CourseFormDialog({
   const liveConflicts = React.useMemo(() => {
     const warnings: string[] = [];
     const currentSchedules = watchedSchedules || [];
+    const weekOverlap = (a?: string, b?: string) =>
+      !a || !b || a === 'all' || b === 'all' || a === b;
 
     currentSchedules.forEach((sched, idx) => {
-      if (!sched.startTime || !sched.endTime || sched.startTime >= sched.endTime) return;
+      if (!sched?.startTime || !sched?.endTime || sched.startTime >= sched.endTime) return;
 
       for (let j = idx + 1; j < currentSchedules.length; j++) {
         const other = currentSchedules[j];
+        if (!other?.startTime || !other?.endTime || other.startTime >= other.endTime) continue;
         if (
           Number(sched.dayOfWeek) === Number(other.dayOfWeek) &&
+          weekOverlap(sched.weekType, other.weekType) &&
           timeOverlaps(sched.startTime, sched.endTime, other.startTime, other.endTime)
         ) {
           warnings.push(
@@ -412,10 +424,11 @@ export function CourseFormDialog({
         (otherCourse.schedules || []).forEach((otherSched) => {
           if (
             Number(sched.dayOfWeek) === Number(otherSched.dayOfWeek) &&
+            weekOverlap(sched.weekType, otherSched.weekType) &&
             timeOverlaps(sched.startTime, sched.endTime, otherSched.startTime, otherSched.endTime)
           ) {
             warnings.push(
-              `Buổi #${idx + 1} (${getDayName(Number(sched.dayOfWeek))}, ${sched.startTime}-${sched.endTime}) trùng lịch với môn "${otherCourse.name}" (${otherSched.startTime}-${otherSched.endTime}).`
+              `Buổi #${idx + 1} (${getDayName(Number(sched.dayOfWeek))}, ${sched.startTime}–${sched.endTime}) trùng lịch với môn "${otherCourse.name}" (${otherSched.startTime}–${otherSched.endTime}).`
             );
           }
         });
@@ -423,7 +436,8 @@ export function CourseFormDialog({
     });
 
     return warnings;
-  }, [watchedSchedules, existingCourses, course, watchedSemesterId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduleSignature, existingCourses, course, watchedSemesterId]);
 
   const handleAddScheduleRow = () => {
     const defaultStart = selectedSemester?.startDate

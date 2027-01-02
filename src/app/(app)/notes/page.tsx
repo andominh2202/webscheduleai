@@ -11,6 +11,7 @@ import {
   Clock,
   Copy,
   Download,
+  Eraser,
   FileText,
   Plus,
   RefreshCw,
@@ -42,6 +43,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   Select,
   SelectContent,
@@ -98,6 +100,10 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
 function useDebouncedValue<T>(value: T, delay = 200): T {
   const [debounced, setDebounced] = React.useState(value);
   React.useEffect(() => {
+    if (typeof value === 'string' && value === '') {
+      setDebounced(value);
+      return;
+    }
     const id = setTimeout(() => setDebounced(value), delay);
     return () => clearTimeout(id);
   }, [value, delay]);
@@ -148,6 +154,11 @@ function NotesPageContent() {
   const [allSessions, setAllSessions] = React.useState<SessionDetailData[]>([]);
   const [loadingAllSessions, setLoadingAllSessions] = React.useState(false);
   const [pickerQuery, setPickerQuery] = React.useState('');
+  const [clearTarget, setClearTarget] = React.useState<{
+    id: string;
+    label: string;
+  } | null>(null);
+  const [clearingNote, setClearingNote] = React.useState(false);
 
   React.useEffect(() => {
     const paramSearch = searchParams.get('search');
@@ -375,8 +386,33 @@ function NotesPageContent() {
     toast.success(`Đã tải file ${filename}`);
   };
 
+  const handleConfirmClearNote = async () => {
+    if (!clearTarget || clearingNote) return;
+    setClearingNote(true);
+    try {
+      const res = await fetch(`/api/sessions/${clearTarget.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: '', personalNote: '' }),
+      });
+      if (!res.ok) throw new Error('Không thể xóa nội dung ghi chú');
+      toast.success('Đã xóa nội dung ghi chú (buổi học vẫn được giữ nguyên)');
+      setClearTarget(null);
+      invalidateCache('/api/sessions');
+      invalidateCache('/api/schedule-overview');
+      invalidateCache('/api/dashboard');
+      await fetchData();
+    } catch {
+      toast.error('Không thể xóa nội dung ghi chú');
+    } finally {
+      setClearingNote(false);
+    }
+  };
+
   const hasActiveFilters =
-    Boolean(searchQuery.trim()) || courseFilter !== 'all' || kindFilter !== 'all';
+    Boolean(searchQuery.trim() || debouncedSearch.trim()) ||
+    courseFilter !== 'all' ||
+    kindFilter !== 'all';
 
   return (
     <div className="space-y-6">
@@ -775,6 +811,23 @@ function NotesPageContent() {
                       >
                         <Download className="h-3.5 w-3.5" />
                       </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                        aria-label={`Xóa nội dung ghi chú ${course?.name || 'Buổi học'}`}
+                        title="Xóa nội dung ghi chú (giữ nguyên buổi học)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setClearTarget({
+                            id: sessionItem.id,
+                            label: `${course?.name || 'Buổi học'} (${formatShortDate(sessionItem.date)})`,
+                          });
+                        }}
+                      >
+                        <Eraser className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
                   </div>
                 </CardContent>
@@ -797,6 +850,18 @@ function NotesPageContent() {
           invalidateCache('/api/dashboard');
           fetchData();
         }}
+      />
+      <ConfirmDialog
+        open={Boolean(clearTarget)}
+        onOpenChange={(open) => {
+          if (!open && !clearingNote) setClearTarget(null);
+        }}
+        title="Xóa nội dung ghi chú?"
+        description={`Chỉ xóa nội dung bài giảng và ghi chú cá nhân của ${clearTarget?.label || 'buổi học này'}. Buổi học, thời khóa biểu và tài liệu đính kèm vẫn được giữ nguyên.`}
+        confirmLabel={clearingNote ? 'Đang xóa...' : 'Xóa nội dung ghi chú'}
+        cancelLabel="Giữ lại"
+        variant="destructive"
+        onConfirm={() => void handleConfirmClearNote()}
       />
     </div>
   );

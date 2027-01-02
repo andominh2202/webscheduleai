@@ -9,8 +9,10 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
   LogIn,
+  Mail,
   UserPlus,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,9 +27,33 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { USERNAME_INVALID_MSG, USERNAME_REGEX } from '@/lib/validations';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+interface LoginFieldErrors {
+  identifier?: string;
+  password?: string;
+}
+
+interface RegisterFieldErrors {
+  name?: string;
+  username?: string;
+  email?: string;
+  password?: string;
+  confirm?: string;
+  terms?: string;
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -37,9 +63,18 @@ export default function LoginPage() {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
-  const [rememberMe, setRememberMe] = useState(true);
+  const [loginFieldErrors, setLoginFieldErrors] = useState<LoginFieldErrors>({});
+  const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  // Forgot password modal state
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotFieldError, setForgotFieldError] = useState('');
+  const [forgotError, setForgotError] = useState('');
+  const [forgotSuccess, setForgotSuccess] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
 
   // Register state
   const [regName, setRegName] = useState('');
@@ -47,8 +82,11 @@ export default function LoginPage() {
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirm, setRegConfirm] = useState('');
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [regError, setRegError] = useState('');
+  const [regFieldErrors, setRegFieldErrors] = useState<RegisterFieldErrors>({});
   const [showRegPassword, setShowRegPassword] = useState(false);
+  const [showRegConfirm, setShowRegConfirm] = useState(false);
   const [regLoading, setRegLoading] = useState(false);
 
   // Sync ?tab=register and restore remembered identifier
@@ -57,6 +95,8 @@ export default function LoginPage() {
       const params = new URLSearchParams(window.location.search);
       if (params.get('tab') === 'register') {
         setTab('register');
+      } else {
+        setTab('login');
       }
       const savedIdentifier =
         localStorage.getItem('__ws_remember_identifier') ||
@@ -70,14 +110,31 @@ export default function LoginPage() {
     }
   }, []);
 
+  const handleTabChange = (nextTab: 'login' | 'register') => {
+    setTab(nextTab);
+    setLoginError('');
+    setRegError('');
+    setLoginFieldErrors({});
+    setRegFieldErrors({});
+    router.replace(nextTab === 'register' ? '/login?tab=register' : '/login', {
+      scroll: false,
+    });
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+
     const trimmedId = identifier.trim();
-    if (!trimmedId || !password) {
-      const msg = 'Vui lòng nhập đầy đủ Email hoặc Tên đăng nhập và Mật khẩu.';
-      setLoginError(msg);
-      toast.error(msg);
+    const nextFieldErrors: LoginFieldErrors = {};
+    if (!trimmedId) {
+      nextFieldErrors.identifier = 'Vui lòng nhập Email hoặc Tên đăng nhập.';
+    }
+    if (!password) {
+      nextFieldErrors.password = 'Vui lòng nhập mật khẩu.';
+    }
+    setLoginFieldErrors(nextFieldErrors);
+    if (Object.keys(nextFieldErrors).length > 0) {
       return;
     }
 
@@ -118,43 +175,91 @@ export default function LoginPage() {
     }
   };
 
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError('');
+    setForgotSuccess('');
+
+    const cleanEmail = forgotEmail.trim();
+    if (!cleanEmail) {
+      setForgotFieldError('Vui lòng nhập địa chỉ email của tài khoản.');
+      return;
+    }
+    if (!EMAIL_RE.test(cleanEmail)) {
+      setForgotFieldError('Địa chỉ email không đúng định dạng.');
+      return;
+    }
+    setForgotFieldError('');
+    setForgotLoading(true);
+
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg =
+          data?.error || 'Không thể gửi yêu cầu đặt lại mật khẩu lúc này. Vui lòng thử lại sau.';
+        setForgotError(msg);
+        return;
+      }
+      setForgotSuccess(
+        data?.message ||
+          'Nếu email tồn tại trong hệ thống, liên kết đặt lại mật khẩu đã được gửi (hiệu lực 30 phút).'
+      );
+    } catch {
+      setForgotError('Lỗi kết nối khi gửi yêu cầu. Vui lòng thử lại.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError('');
-    if (regName.trim().length < 2) {
-      const msg = 'Vui lòng nhập họ và tên (tối thiểu 2 ký tự).';
-      setRegError(msg);
-      toast.error(msg);
-      return;
+
+    const nextFieldErrors: RegisterFieldErrors = {};
+    if (!regName.trim()) {
+      nextFieldErrors.name = 'Vui lòng nhập họ và tên.';
+    } else if (regName.trim().length < 2) {
+      nextFieldErrors.name = 'Họ và tên phải có ít nhất 2 ký tự.';
     }
+
     const cleanUsername = regUsername.trim().toLowerCase();
     if (!cleanUsername) {
-      const msg = 'Vui lòng nhập tên đăng nhập (3–30 ký tự).';
-      setRegError(msg);
-      toast.error(msg);
-      return;
+      nextFieldErrors.username = 'Vui lòng nhập tên đăng nhập (3–30 ký tự).';
+    } else if (cleanUsername.includes('@') || !USERNAME_REGEX.test(cleanUsername)) {
+      nextFieldErrors.username = USERNAME_INVALID_MSG;
     }
-    if (cleanUsername.includes('@') || !USERNAME_REGEX.test(cleanUsername)) {
-      setRegError(USERNAME_INVALID_MSG);
-      toast.error(USERNAME_INVALID_MSG);
-      return;
+
+    const cleanEmail = regEmail.trim();
+    if (!cleanEmail) {
+      nextFieldErrors.email = 'Vui lòng nhập địa chỉ email.';
+    } else if (!EMAIL_RE.test(cleanEmail)) {
+      nextFieldErrors.email = 'Vui lòng nhập email hợp lệ.';
     }
-    if (!regEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail.trim())) {
-      const msg = 'Vui lòng nhập email hợp lệ.';
-      setRegError(msg);
-      toast.error(msg);
-      return;
+
+    if (!regPassword) {
+      nextFieldErrors.password = 'Vui lòng nhập mật khẩu.';
+    } else if (regPassword.length < 8) {
+      nextFieldErrors.password = 'Mật khẩu phải có ít nhất 8 ký tự.';
     }
-    if (regPassword.length < 8) {
-      const msg = 'Mật khẩu phải có ít nhất 8 ký tự.';
-      setRegError(msg);
-      toast.error(msg);
-      return;
+
+    if (!regConfirm) {
+      nextFieldErrors.confirm = 'Vui lòng nhập lại mật khẩu xác nhận.';
+    } else if (regPassword !== regConfirm) {
+      nextFieldErrors.confirm = 'Mật khẩu xác nhận không khớp.';
     }
-    if (regPassword !== regConfirm) {
-      const msg = 'Mật khẩu xác nhận không khớp.';
-      setRegError(msg);
-      toast.error(msg);
+
+    if (!acceptTerms) {
+      nextFieldErrors.terms =
+        'Vui lòng đồng ý với Điều khoản sử dụng và Chính sách bảo mật.';
+    }
+
+    setRegFieldErrors(nextFieldErrors);
+    if (Object.keys(nextFieldErrors).length > 0) {
       return;
     }
 
@@ -165,7 +270,7 @@ export default function LoginPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: regName.trim(),
-          email: regEmail.trim(),
+          email: cleanEmail,
           username: cleanUsername,
           password: regPassword,
         }),
@@ -180,14 +285,14 @@ export default function LoginPage() {
 
       toast.success('Tạo tài khoản thành công! Đang đăng nhập...');
       const signInRes = await signIn('credentials', {
-        identifier: cleanUsername || regEmail.trim(),
+        identifier: cleanUsername || cleanEmail,
         password: regPassword,
         redirect: false,
       });
 
       if (!signInRes || signInRes.error || signInRes.ok === false) {
-        setTab('login');
-        setIdentifier(cleanUsername || regEmail.trim());
+        handleTabChange('login');
+        setIdentifier(cleanUsername || cleanEmail);
       } else {
         router.push('/dashboard');
         router.refresh();
@@ -280,7 +385,10 @@ export default function LoginPage() {
               </CardHeader>
 
               <CardContent>
-                <Tabs value={tab} onValueChange={(v) => setTab(v as 'login' | 'register')}>
+                <Tabs
+                  value={tab}
+                  onValueChange={(v) => handleTabChange(v as 'login' | 'register')}
+                >
                   <TabsList className="grid w-full grid-cols-2 mb-5">
                     <TabsTrigger value="login">
                       <LogIn className="w-4 h-4" />
@@ -293,7 +401,7 @@ export default function LoginPage() {
                   </TabsList>
 
                   <TabsContent value="login">
-                    <form onSubmit={handleLogin} className="space-y-4">
+                    <form onSubmit={handleLogin} noValidate className="space-y-4">
                       {loginError && (
                         <div
                           role="alert"
@@ -309,13 +417,28 @@ export default function LoginPage() {
                           type="text"
                           autoComplete="username"
                           placeholder="email@example.com hoặc ten_dang_nhap"
+                          aria-invalid={Boolean(loginFieldErrors.identifier)}
+                          aria-describedby={
+                            loginFieldErrors.identifier ? 'login-identifier-error' : undefined
+                          }
                           value={identifier}
                           onChange={(e) => {
                             setIdentifier(e.target.value);
                             if (loginError) setLoginError('');
+                            if (loginFieldErrors.identifier) {
+                              setLoginFieldErrors((prev) => ({ ...prev, identifier: undefined }));
+                            }
                           }}
-                          required
                         />
+                        {loginFieldErrors.identifier && (
+                          <p
+                            id="login-identifier-error"
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {loginFieldErrors.identifier}
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="password">Mật khẩu</Label>
@@ -326,12 +449,18 @@ export default function LoginPage() {
                             autoComplete="current-password"
                             placeholder="Nhập mật khẩu"
                             className="pr-10"
+                            aria-invalid={Boolean(loginFieldErrors.password)}
+                            aria-describedby={
+                              loginFieldErrors.password ? 'login-password-error' : undefined
+                            }
                             value={password}
                             onChange={(e) => {
                               setPassword(e.target.value);
                               if (loginError) setLoginError('');
+                              if (loginFieldErrors.password) {
+                                setLoginFieldErrors((prev) => ({ ...prev, password: undefined }));
+                              }
                             }}
-                            required
                           />
                           <button
                             type="button"
@@ -346,8 +475,17 @@ export default function LoginPage() {
                             )}
                           </button>
                         </div>
+                        {loginFieldErrors.password && (
+                          <p
+                            id="login-password-error"
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {loginFieldErrors.password}
+                          </p>
+                        )}
                       </div>
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <label
                           htmlFor="remember-me"
                           className="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground cursor-pointer select-none"
@@ -359,6 +497,20 @@ export default function LoginPage() {
                           />
                           <span>Ghi nhớ đăng nhập (30 ngày)</span>
                         </label>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForgotEmail(EMAIL_RE.test(identifier.trim()) ? identifier.trim() : '');
+                            setForgotFieldError('');
+                            setForgotError('');
+                            setForgotSuccess('');
+                            setForgotOpen(true);
+                          }}
+                          className="text-xs sm:text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                        >
+                          Quên mật khẩu?
+                        </button>
                       </div>
                       <Button type="submit" className="w-full" disabled={loading}>
                         {loading ? (
@@ -374,7 +526,7 @@ export default function LoginPage() {
                   </TabsContent>
 
                   <TabsContent value="register">
-                    <form onSubmit={handleRegister} className="space-y-3.5">
+                    <form onSubmit={handleRegister} noValidate className="space-y-3.5">
                       {regError && (
                         <div
                           role="alert"
@@ -391,13 +543,22 @@ export default function LoginPage() {
                           id="reg-name"
                           autoComplete="name"
                           placeholder="VD: Đỗ Minh An"
+                          aria-invalid={Boolean(regFieldErrors.name)}
+                          aria-describedby={regFieldErrors.name ? 'reg-name-error' : undefined}
                           value={regName}
                           onChange={(e) => {
                             setRegName(e.target.value);
                             if (regError) setRegError('');
+                            if (regFieldErrors.name) {
+                              setRegFieldErrors((prev) => ({ ...prev, name: undefined }));
+                            }
                           }}
-                          required
                         />
+                        {regFieldErrors.name && (
+                          <p id="reg-name-error" role="alert" className="text-xs text-destructive">
+                            {regFieldErrors.name}
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="reg-username">
@@ -408,16 +569,32 @@ export default function LoginPage() {
                           type="text"
                           autoComplete="username"
                           placeholder="VD: MinhAn06 (3–30 ký tự)"
+                          aria-invalid={Boolean(regFieldErrors.username)}
+                          aria-describedby={
+                            regFieldErrors.username ? 'reg-username-error' : 'reg-username-hint'
+                          }
                           value={regUsername}
                           onChange={(e) => {
                             setRegUsername(e.target.value);
                             if (regError) setRegError('');
+                            if (regFieldErrors.username) {
+                              setRegFieldErrors((prev) => ({ ...prev, username: undefined }));
+                            }
                           }}
-                          required
                         />
-                        <p className="text-[11px] text-muted-foreground">
-                          Chỉ gồm chữ cái (hoa, thường) và số, không có ký tự đặc biệt. Không thể thay đổi sau khi đăng ký.
-                        </p>
+                        {regFieldErrors.username ? (
+                          <p
+                            id="reg-username-error"
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {regFieldErrors.username}
+                          </p>
+                        ) : (
+                          <p id="reg-username-hint" className="text-[11px] text-muted-foreground">
+                            Chỉ gồm chữ cái (hoa, thường) và số, không có ký tự đặc biệt. Không thể thay đổi sau khi đăng ký.
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="reg-email">
@@ -428,13 +605,22 @@ export default function LoginPage() {
                           type="email"
                           autoComplete="email"
                           placeholder="VD: example@gmail.com"
+                          aria-invalid={Boolean(regFieldErrors.email)}
+                          aria-describedby={regFieldErrors.email ? 'reg-email-error' : undefined}
                           value={regEmail}
                           onChange={(e) => {
                             setRegEmail(e.target.value);
                             if (regError) setRegError('');
+                            if (regFieldErrors.email) {
+                              setRegFieldErrors((prev) => ({ ...prev, email: undefined }));
+                            }
                           }}
-                          required
                         />
+                        {regFieldErrors.email && (
+                          <p id="reg-email-error" role="alert" className="text-xs text-destructive">
+                            {regFieldErrors.email}
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="reg-password">
@@ -447,9 +633,18 @@ export default function LoginPage() {
                             autoComplete="new-password"
                             placeholder="Tối thiểu 8 ký tự"
                             className="pr-10"
+                            aria-invalid={Boolean(regFieldErrors.password)}
+                            aria-describedby={
+                              regFieldErrors.password ? 'reg-password-error' : undefined
+                            }
                             value={regPassword}
-                            onChange={(e) => setRegPassword(e.target.value)}
-                            required
+                            onChange={(e) => {
+                              setRegPassword(e.target.value);
+                              if (regError) setRegError('');
+                              if (regFieldErrors.password) {
+                                setRegFieldErrors((prev) => ({ ...prev, password: undefined }));
+                              }
+                            }}
                           />
                           <button
                             type="button"
@@ -464,21 +659,109 @@ export default function LoginPage() {
                             )}
                           </button>
                         </div>
+                        {regFieldErrors.password && (
+                          <p
+                            id="reg-password-error"
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {regFieldErrors.password}
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="reg-confirm">
                           Nhập lại mật khẩu <span className="text-destructive">*</span>
                         </Label>
-                        <Input
-                          id="reg-confirm"
-                          type={showRegPassword ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          placeholder="Nhập lại mật khẩu xác nhận"
-                          value={regConfirm}
-                          onChange={(e) => setRegConfirm(e.target.value)}
-                          required
-                        />
+                        <div className="relative">
+                          <Input
+                            id="reg-confirm"
+                            type={showRegConfirm ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            placeholder="Nhập lại mật khẩu xác nhận"
+                            className="pr-10"
+                            aria-invalid={Boolean(regFieldErrors.confirm)}
+                            aria-describedby={
+                              regFieldErrors.confirm ? 'reg-confirm-error' : undefined
+                            }
+                            value={regConfirm}
+                            onChange={(e) => {
+                              setRegConfirm(e.target.value);
+                              if (regError) setRegError('');
+                              if (regFieldErrors.confirm) {
+                                setRegFieldErrors((prev) => ({ ...prev, confirm: undefined }));
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowRegConfirm((prev) => !prev)}
+                            aria-label={
+                              showRegConfirm ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'
+                            }
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          >
+                            {showRegConfirm ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                        {regFieldErrors.confirm && (
+                          <p
+                            id="reg-confirm-error"
+                            role="alert"
+                            className="text-xs text-destructive"
+                          >
+                            {regFieldErrors.confirm}
+                          </p>
+                        )}
                       </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="reg-accept-terms"
+                          className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer select-none leading-relaxed"
+                        >
+                          <Checkbox
+                            id="reg-accept-terms"
+                            className="mt-0.5"
+                            checked={acceptTerms}
+                            onCheckedChange={(checked) => {
+                              setAcceptTerms(checked === true);
+                              if (checked === true && regFieldErrors.terms) {
+                                setRegFieldErrors((prev) => ({ ...prev, terms: undefined }));
+                              }
+                            }}
+                          />
+                          <span>
+                            Tôi đồng ý với{' '}
+                            <Link
+                              href="/terms"
+                              target="_blank"
+                              className="text-primary font-medium hover:underline"
+                            >
+                              Điều khoản sử dụng
+                            </Link>{' '}
+                            và{' '}
+                            <Link
+                              href="/privacy"
+                              target="_blank"
+                              className="text-primary font-medium hover:underline"
+                            >
+                              Chính sách bảo mật
+                            </Link>
+                            .
+                          </span>
+                        </label>
+                        {regFieldErrors.terms && (
+                          <p role="alert" className="text-xs text-destructive">
+                            {regFieldErrors.terms}
+                          </p>
+                        )}
+                      </div>
+
                       <Button type="submit" className="w-full" disabled={regLoading}>
                         {regLoading ? (
                           <>
@@ -497,6 +780,88 @@ export default function LoginPage() {
           </div>
         </div>
       </div>
+
+      {/* Forgot Password Dialog */}
+      <Dialog open={forgotOpen} onOpenChange={setForgotOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <KeyRound className="w-5 h-5 text-primary" />
+              Quên mật khẩu
+            </DialogTitle>
+            <DialogDescription>
+              Nhập địa chỉ email đã đăng ký tài khoản. Chúng tôi sẽ gửi liên kết đặt lại mật khẩu có hiệu lực trong 30 phút.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleForgotSubmit} noValidate className="space-y-4">
+            {forgotError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {forgotError}
+              </div>
+            )}
+            {forgotSuccess && (
+              <div
+                role="status"
+                className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
+              >
+                {forgotSuccess}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="forgot-email">Email tài khoản</Label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Input
+                  id="forgot-email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="example@gmail.com"
+                  className="pl-9"
+                  aria-invalid={Boolean(forgotFieldError)}
+                  aria-describedby={forgotFieldError ? 'forgot-email-error' : undefined}
+                  value={forgotEmail}
+                  onChange={(e) => {
+                    setForgotEmail(e.target.value);
+                    if (forgotFieldError) setForgotFieldError('');
+                    if (forgotError) setForgotError('');
+                  }}
+                />
+              </div>
+              {forgotFieldError && (
+                <p id="forgot-email-error" role="alert" className="text-xs text-destructive">
+                  {forgotFieldError}
+                </p>
+              )}
+            </div>
+
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setForgotOpen(false)}
+                disabled={forgotLoading}
+              >
+                Đóng
+              </Button>
+              <Button type="submit" disabled={forgotLoading}>
+                {forgotLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Đang gửi...
+                  </>
+                ) : (
+                  'Gửi liên kết đặt lại'
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

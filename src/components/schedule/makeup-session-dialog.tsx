@@ -4,6 +4,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
+  AlertTriangle,
   CalendarPlus,
   Clock,
   FlaskConical,
@@ -23,6 +24,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -103,6 +105,25 @@ function computeDurationLabel(start: string, end: string): string | null {
   return `${mins} phút`;
 }
 
+interface LiveConflictItem {
+  id: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  courseName: string;
+  room?: string | null;
+}
+
+function toMinutes(timeStr: string): number {
+  const [h, m] = timeStr.split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+function timesOverlap(s1: string, e1: string, s2: string, e2: string): boolean {
+  return toMinutes(s1) < toMinutes(e2) && toMinutes(s2) < toMinutes(e1);
+}
+
 export function MakeupSessionDialog({
   open,
   onOpenChange,
@@ -120,6 +141,10 @@ export function MakeupSessionDialog({
   const [content, setContent] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [presetSlots, setPresetSlots] = React.useState(DEFAULT_PRESET_SLOTS);
+  const [liveConflicts, setLiveConflicts] = React.useState<LiveConflictItem[]>([]);
+  const [checkingConflicts, setCheckingConflicts] = React.useState(false);
+  const [allowConflict, setAllowConflict] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState('');
 
   React.useEffect(() => {
     if (!open) return;
@@ -172,8 +197,79 @@ export function MakeupSessionDialog({
     [startTime, endTime]
   );
 
+  // Live conflict check inside modal whenever selected dates or time range change
+  React.useEffect(() => {
+    setAllowConflict(false);
+    setSubmitError('');
+
+    if (!open || allSelectedDates.length === 0 || !startTime || !endTime || startTime >= endTime) {
+      setLiveConflicts([]);
+      setCheckingConflicts(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const minDate = allSelectedDates[0];
+    const maxDate = allSelectedDates[allSelectedDates.length - 1];
+    const selectedSet = new Set(allSelectedDates);
+
+    const timer = setTimeout(async () => {
+      setCheckingConflicts(true);
+      try {
+        const res = await fetch(
+          `/api/sessions?startDate=${encodeURIComponent(minDate)}&endDate=${encodeURIComponent(maxDate)}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as Array<{
+          id: string;
+          date: string;
+          startTime: string;
+          endTime: string;
+          status: string;
+          room?: string | null;
+          course?: { name?: string };
+        }>;
+        const hits: LiveConflictItem[] = [];
+        for (const sess of Array.isArray(data) ? data : []) {
+          if (sess.status === 'cancelled' || sess.status === 'holiday') continue;
+          const sessDate = toVnDateString(sess.date);
+          if (!selectedSet.has(sessDate)) continue;
+          if (timesOverlap(startTime, endTime, sess.startTime, sess.endTime)) {
+            hits.push({
+              id: sess.id,
+              date: sessDate,
+              startTime: sess.startTime,
+              endTime: sess.endTime,
+              courseName: sess.course?.name || 'Môn học khác',
+              room: sess.room,
+            });
+          }
+        }
+        if (!controller.signal.aborted) {
+          setLiveConflicts(hits);
+        }
+      } catch (err: unknown) {
+        if ((err as Error)?.name !== 'AbortError') {
+          // ignore transient error; backend still validates on submit
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setCheckingConflicts(false);
+        }
+      }
+    }, 200);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, allSelectedDates, startTime, endTime]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError('');
+
     if (!courseId) {
       toast.error('Vui lòng chọn môn học');
       return;
@@ -184,6 +280,13 @@ export function MakeupSessionDialog({
     }
     if (startTime >= endTime) {
       toast.error('Giờ kết thúc phải sau giờ bắt đầu');
+      return;
+    }
+    if (liveConflicts.length > 0 && !allowConflict) {
+      const first = liveConflicts[0];
+      const msg = `Trùng lịch với môn "${first.courseName}" vào ${isoToVnDisplay(first.date)} (${first.startTime}–${first.endTime}). Hãy đổi khung giờ khác hoặc chọn "Vẫn thêm buổi học dù bị trùng giờ".`;
+      setSubmitError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -202,10 +305,32 @@ export function MakeupSessionDialog({
           location: location.trim() || undefined,
           type,
           content: content.trim() || undefined,
+          allowConflict,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (Array.isArray(data?.conflicts) && data.conflicts.length > 0) {
+          setLiveConflicts(
+            data.conflicts.map(
+              (c: {
+                id: string;
+                date: string;
+                startTime: string;
+                endTime: string;
+                room?: string | null;
+                course?: { name?: string };
+              }) => ({
+                id: c.id,
+                date: c.date,
+                startTime: c.startTime,
+                endTime: c.endTime,
+                courseName: c.course?.name || 'Môn học khác',
+                room: c.room,
+              })
+            )
+          );
+        }
         throw new Error(data?.error || 'Không thể tạo buổi học');
       }
 
@@ -225,10 +350,14 @@ export function MakeupSessionDialog({
       setRoom('');
       setLocation('');
       setContent('');
+      setAllowConflict(false);
+      setSubmitError('');
       onSaved?.();
       onOpenChange(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Tạo buổi học thất bại');
+      const msg = err instanceof Error ? err.message : 'Tạo buổi học thất bại';
+      setSubmitError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -236,8 +365,8 @@ export function MakeupSessionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[92vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="max-w-lg max-h-[88dvh] overflow-y-auto pt-6 sm:pt-7 pb-6">
+        <DialogHeader className="pt-0.5">
           <DialogTitle className="flex items-center gap-2">
             <CalendarPlus className="h-5 w-5 text-primary" />
             Thêm buổi Thực hành / Học bù / Đổi lịch
@@ -478,6 +607,64 @@ export function MakeupSessionDialog({
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                 Giờ kết thúc phải muộn hơn giờ bắt đầu.
               </p>
+            )}
+
+            {checkingConflicts && !timeInvalid && (
+              <p className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Đang kiểm tra trùng lịch...
+              </p>
+            )}
+
+            {liveConflicts.length > 0 && !timeInvalid && (
+              <div
+                role="alert"
+                className="rounded-lg border border-amber-400/70 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/35 p-3 space-y-2 text-xs text-amber-900 dark:text-amber-200"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <div className="space-y-1">
+                    <p className="font-semibold">
+                      Phát hiện trùng lịch ({liveConflicts.length} buổi):
+                    </p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {liveConflicts.slice(0, 4).map((c) => (
+                        <li key={c.id}>
+                          <strong>{c.courseName}</strong> — {isoToVnDisplay(c.date)} ({c.startTime}–{c.endTime}
+                          {c.room ? `, P.${c.room}` : ''})
+                        </li>
+                      ))}
+                      {liveConflicts.length > 4 && (
+                        <li>và {liveConflicts.length - 4} buổi trùng khác...</li>
+                      )}
+                    </ul>
+                  </div>
+                </div>
+                <label
+                  htmlFor="makeup-allow-conflict"
+                  className="flex items-center gap-2 pt-1 border-t border-amber-300/60 dark:border-amber-800/60 cursor-pointer select-none font-medium"
+                >
+                  <Checkbox
+                    id="makeup-allow-conflict"
+                    checked={allowConflict}
+                    onCheckedChange={(checked) => {
+                      setAllowConflict(checked === true);
+                      if (checked === true) setSubmitError('');
+                    }}
+                  />
+                  <span>Vẫn thêm buổi học dù bị trùng giờ</span>
+                </label>
+              </div>
+            )}
+
+            {submitError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{submitError}</span>
+              </div>
             )}
           </div>
 

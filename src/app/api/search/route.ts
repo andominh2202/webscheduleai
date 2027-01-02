@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
+import { toVnDateString } from '@/lib/timezone';
+import { formatIsoToVnDate } from '@/lib/date-time-validation';
 
 const HTML_TAG_RE = /<[^>]*>/g;
 const MAX_HITS_PER_GROUP = 5;
@@ -12,10 +14,16 @@ export async function GET(req: NextRequest) {
     const q = (req.nextUrl.searchParams.get('q') || '').trim().toLowerCase();
 
     if (!q) {
-      return NextResponse.json({ courses: [], notes: [], assignments: [], exams: [] });
+      return NextResponse.json({
+        courses: [],
+        sessions: [],
+        notes: [],
+        assignments: [],
+        exams: [],
+      });
     }
 
-    const [courses, sessions, assignments, exams] = await Promise.all([
+    const [courses, allSessions, assignments, exams] = await Promise.all([
       prisma.course.findMany({
         where: { userId },
         select: {
@@ -29,16 +37,14 @@ export async function GET(req: NextRequest) {
       prisma.courseSession.findMany({
         where: {
           course: { userId },
-          OR: [
-            { AND: [{ content: { not: null } }, { content: { not: '' } }] },
-            { AND: [{ personalNote: { not: null } }, { personalNote: { not: '' } }] },
-          ],
         },
         select: {
           id: true,
           date: true,
           startTime: true,
           endTime: true,
+          room: true,
+          location: true,
           status: true,
           content: true,
           personalNote: true,
@@ -97,23 +103,65 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const matchedNotes: typeof sessions = [];
-    for (const s of sessions) {
-      if (matchedNotes.length >= MAX_HITS_PER_GROUP) break;
-      if (s.course.name.toLowerCase().includes(q)) {
-        matchedNotes.push(s);
-        continue;
+    const matchedSessions: Array<{
+      id: string;
+      date: Date;
+      startTime: string;
+      endTime: string;
+      room: string | null;
+      location: string | null;
+      status: string;
+      courseId: string;
+      course: { id: string; name: string; courseCode: string; color: string };
+    }> = [];
+    const matchedNotes: typeof allSessions = [];
+
+    for (const s of allSessions) {
+      if (matchedSessions.length < MAX_HITS_PER_GROUP && s.status !== 'cancelled') {
+        const isoDate = toVnDateString(s.date);
+        const vnDate = formatIsoToVnDate(isoDate);
+        if (
+          s.course.name.toLowerCase().includes(q) ||
+          s.course.courseCode.toLowerCase().includes(q) ||
+          (s.room && s.room.toLowerCase().includes(q)) ||
+          (s.location && s.location.toLowerCase().includes(q)) ||
+          isoDate.includes(q) ||
+          vnDate.includes(q)
+        ) {
+          matchedSessions.push({
+            id: s.id,
+            date: s.date,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            room: s.room,
+            location: s.location,
+            status: s.status,
+            courseId: s.courseId,
+            course: s.course,
+          });
+        }
       }
-      const plainContent = s.content ? s.content.replace(HTML_TAG_RE, ' ').toLowerCase() : '';
-      if (plainContent.includes(q)) {
-        matchedNotes.push(s);
-        continue;
+
+      const hasNote = Boolean(s.content?.trim() || s.personalNote?.trim());
+      if (hasNote && matchedNotes.length < MAX_HITS_PER_GROUP) {
+        const plainContent = s.content ? s.content.replace(HTML_TAG_RE, ' ').toLowerCase() : '';
+        const plainNote = s.personalNote
+          ? s.personalNote.replace(HTML_TAG_RE, ' ').toLowerCase()
+          : '';
+        if (
+          s.course.name.toLowerCase().includes(q) ||
+          plainContent.includes(q) ||
+          plainNote.includes(q)
+        ) {
+          matchedNotes.push(s);
+        }
       }
-      const plainNote = s.personalNote
-        ? s.personalNote.replace(HTML_TAG_RE, ' ').toLowerCase()
-        : '';
-      if (plainNote.includes(q)) {
-        matchedNotes.push(s);
+
+      if (
+        matchedSessions.length >= MAX_HITS_PER_GROUP &&
+        matchedNotes.length >= MAX_HITS_PER_GROUP
+      ) {
+        break;
       }
     }
 
@@ -143,6 +191,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       courses: matchedCourses,
+      sessions: matchedSessions,
       notes: matchedNotes,
       assignments: matchedAssignments,
       exams: matchedExams,

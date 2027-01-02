@@ -219,24 +219,50 @@ export function extractJsonArrayFromLlm(rawText: string): unknown[] | null {
     .trim();
   if (!cleaned) return null;
 
-  try {
-    const direct = JSON.parse(cleaned);
-    if (Array.isArray(direct)) return direct;
-    if (direct && typeof direct === 'object' && Array.isArray((direct as { rows?: unknown }).rows)) {
-      return (direct as { rows: unknown[] }).rows;
+  const unwrapObjectArray = (val: unknown): unknown[] | null => {
+    if (Array.isArray(val)) return val;
+    if (val && typeof val === 'object') {
+      const obj = val as Record<string, unknown>;
+      for (const key of ['rows', 'exams', 'courses', 'schedules', 'items', 'data']) {
+        if (Array.isArray(obj[key])) {
+          return obj[key] as unknown[];
+        }
+      }
     }
     return null;
+  };
+
+  try {
+    const direct = JSON.parse(cleaned);
+    const unwrapped = unwrapObjectArray(direct);
+    if (unwrapped) return unwrapped;
   } catch {
-    const start = cleaned.indexOf('[');
-    const end = cleaned.lastIndexOf(']');
-    if (start < 0 || end <= start) return null;
+    // Fall through to bracket extraction
+  }
+
+  const start = cleaned.indexOf('[');
+  const end = cleaned.lastIndexOf(']');
+  if (start >= 0 && end > start) {
     try {
       const sliced = JSON.parse(cleaned.slice(start, end + 1));
-      return Array.isArray(sliced) ? sliced : null;
+      if (Array.isArray(sliced)) return sliced;
+    } catch {
+      // Fall through to object extraction
+    }
+  }
+
+  const objStart = cleaned.indexOf('{');
+  const objEnd = cleaned.lastIndexOf('}');
+  if (objStart >= 0 && objEnd > objStart) {
+    try {
+      const slicedObj = JSON.parse(cleaned.slice(objStart, objEnd + 1));
+      return unwrapObjectArray(slicedObj);
     } catch {
       return null;
     }
   }
+
+  return null;
 }
 
 function pickStr(item: Record<string, unknown>, keys: string[], maxLen: number): string {

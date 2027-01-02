@@ -38,6 +38,7 @@ import {
   PRIORITY_LABELS,
   SESSION_STATUS_LABELS,
 } from '@/lib/utils';
+import { findHolidaysForDate, type HolidayRecord } from '@/lib/vn-holidays';
 
 export interface MonthViewSession {
   id: string;
@@ -91,6 +92,8 @@ export interface MonthViewExam {
 
 export interface MonthViewProps {
   sessions: MonthViewSession[];
+  holidays?: HolidayRecord[];
+  showHolidaySessions?: boolean;
   assignments: MonthViewAssignment[];
   exams: MonthViewExam[];
   loading?: boolean;
@@ -141,6 +144,8 @@ export function MonthViewSkeleton() {
 
 export function MonthView({
   sessions,
+  holidays = [],
+  showHolidaySessions = false,
   assignments,
   exams,
   loading = false,
@@ -171,8 +176,13 @@ export function MonthView({
     }
   }, [active, onDateRangeChange]);
 
+  const visibleSessions = useMemo(() => {
+    if (showHolidaySessions) return sessions;
+    return sessions.filter((s) => s.status !== 'holiday');
+  }, [sessions, showHolidaySessions]);
+
   const events: EventInput[] = useMemo(() => {
-    const sessionEvents: EventInput[] = sessions.map((s) => {
+    const sessionEvents: EventInput[] = visibleSessions.map((s) => {
       const dateKey = getLocalDateKey(s.date);
       const color = s.course?.color || '#3b82f6';
       return {
@@ -232,7 +242,7 @@ export function MonthView({
     });
 
     return [...examEvents, ...sessionEvents, ...assignmentEvents];
-  }, [sessions, assignments, exams]);
+  }, [visibleSessions, assignments, exams]);
 
   // Pre-index items by date key in O(N) so clicking between days in MonthView is O(1)
   const itemsByDayMap = useMemo(() => {
@@ -254,7 +264,7 @@ export function MonthView({
       return entry;
     };
 
-    for (const s of sessions) {
+    for (const s of visibleSessions) {
       ensure(getLocalDateKey(s.date)).daySessions.push(s);
     }
     for (const a of assignments) {
@@ -269,7 +279,12 @@ export function MonthView({
       );
     }
     return map;
-  }, [sessions, assignments, exams]);
+  }, [visibleSessions, assignments, exams]);
+
+  const selectedDayHolidays = useMemo(
+    () => findHolidaysForDate(selectedDayKey, holidays),
+    [selectedDayKey, holidays]
+  );
 
   const selectedDayItems = useMemo(() => {
     return (
@@ -513,9 +528,18 @@ export function MonthView({
       <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <CardTitle className="text-base sm:text-lg capitalize flex items-center gap-2">
+            <CardTitle className="text-base sm:text-lg capitalize flex items-center gap-2 flex-wrap">
               <CalendarIcon className="h-4 w-4 text-primary shrink-0" />
               <span>Chi tiết {formatDate(selectedDateObj)}</span>
+              {selectedDayHolidays.map((h) => (
+                <Badge
+                  key={h.id}
+                  variant="outline"
+                  className="text-xs font-medium normal-case border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  {h.name}
+                </Badge>
+              ))}
             </CardTitle>
             <Badge variant="secondary">{totalSelectedCount} sự kiện</Badge>
           </div>

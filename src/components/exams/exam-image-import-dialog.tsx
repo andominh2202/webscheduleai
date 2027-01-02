@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { ClipboardPaste, ImagePlus, Loader2, Sparkles, Upload, X } from 'lucide-react';
+import { AlertCircle, ClipboardPaste, ImagePlus, Loader2, RefreshCw, Sparkles, Upload, X } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,6 +63,7 @@ function matchCourse(row: Omit<ExamOcrRow, 'courseId'>, courses: ExamCourseOptio
 export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: Props) {
   const [file, setFile] = React.useState<File | null>(null);
   const [rows, setRows] = React.useState<ExamOcrRow[]>([]);
+  const [ocrError, setOcrError] = React.useState('');
   const [recognizing, setRecognizing] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -71,6 +72,7 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
     if (!open) {
       setFile(null);
       setRows([]);
+      setOcrError('');
       setRecognizing(false);
       setSaving(false);
     }
@@ -88,11 +90,13 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
     }
     setFile(candidate);
     setRows([]);
+    setOcrError('');
   }, []);
 
   const recognize = async () => {
     if (!file || recognizing) return;
     setRecognizing(true);
+    setOcrError('');
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -101,7 +105,12 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
         body: formData,
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Không thể nhận diện lịch thi');
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+            'Hệ thống AI OCR đang bận hoặc tạm gián đoạn. Ảnh đã chọn vẫn được giữ nguyên — hãy nhấn "Thử lại".'
+        );
+      }
       const recognized = (Array.isArray(data.rows) ? data.rows : []) as Omit<ExamOcrRow, 'courseId'>[];
       setRows(recognized.map((row) => ({
         ...row,
@@ -109,7 +118,9 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
       })));
       toast.success(`Đã nhận diện ${recognized.length} dòng lịch thi. Hãy kiểm tra trước khi lưu.`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Nhận diện ảnh thất bại');
+      const msg = error instanceof Error ? error.message : 'Nhận diện ảnh thất bại';
+      setOcrError(msg);
+      toast.error(msg);
     } finally {
       setRecognizing(false);
     }
@@ -238,6 +249,34 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
             {recognizing ? 'Đang nhận diện...' : 'Nhận diện lịch thi'}
           </Button>
         </div>
+
+        {ocrError && !recognizing && (
+          <div
+            role="alert"
+            className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">Nhận diện ảnh thất bại</p>
+                <p>{ocrError}</p>
+              </div>
+            </div>
+            {file && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={recognizing || saving}
+                onClick={() => void recognize()}
+                className="h-7 shrink-0 gap-1.5 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive self-end sm:self-center"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Thử lại</span>
+              </Button>
+            )}
+          </div>
+        )}
 
         {rows.length > 0 && (
           <div className="space-y-3">

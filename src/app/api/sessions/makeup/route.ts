@@ -3,8 +3,12 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { checkSessionConflicts, requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
-import { parseVnDate } from '@/lib/timezone';
-import { isValidTime24, parseDateToIso } from '@/lib/date-time-validation';
+import { parseVnDate, toVnDateString } from '@/lib/timezone';
+import {
+  formatIsoToVnDate,
+  isValidTime24,
+  parseDateToIso,
+} from '@/lib/date-time-validation';
 
 const isoDateField = z
   .string()
@@ -36,6 +40,7 @@ const makeupSessionSchema = z
     type: z.enum(['makeup', 'moved', 'regular', 'practice']).default('makeup'),
     content: z.string().optional(),
     personalNote: z.string().optional(),
+    allowConflict: z.boolean().optional().default(false),
   })
   .refine((data) => Boolean(data.date || (data.dates && data.dates.length > 0)), {
     message: 'Chọn ít nhất một ngày học',
@@ -83,6 +88,32 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (allConflicts.length > 0 && !parsed.allowConflict) {
+      const firstConflict = allConflicts[0];
+      const conflictDateVn = formatIsoToVnDate(toVnDateString(firstConflict.date));
+      const extraCount = allConflicts.length - 1;
+      const conflictDetails = allConflicts.map((c) => ({
+        id: c.id,
+        date: toVnDateString(c.date),
+        startTime: c.startTime,
+        endTime: c.endTime,
+        room: c.room,
+        course: {
+          id: c.course.id,
+          name: c.course.name,
+          courseCode: c.course.courseCode,
+        },
+      }));
+
+      return NextResponse.json(
+        {
+          error: `Trùng lịch với môn "${firstConflict.course.name}" vào ${conflictDateVn} (${firstConflict.startTime}–${firstConflict.endTime})${extraCount > 0 ? ` và ${extraCount} buổi khác` : ''}.`,
+          conflicts: conflictDetails,
+        },
+        { status: 409 }
+      );
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       const createdSessions = [];
       let skippedCount = 0;
@@ -90,7 +121,8 @@ export async function POST(req: NextRequest) {
       for (const dateStr of uniqueDateStrs) {
         const date = parseVnDate(dateStr);
         const lockKey = `makeup:${parsed.courseId}:${dateStr}:${parsed.startTime}`;
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+        // Use $executeRaw (not $queryRaw) because pg_advisory_xact_lock returns PostgreSQL `void`
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
 
         const existing = await tx.courseSession.findFirst({
           where: {
@@ -144,6 +176,17 @@ export async function POST(req: NextRequest) {
     const first = result.sessions[0];
     const alreadyExists = result.createdCount === 0;
 
+    if (alreadyExists && first) {
+      const dateVn = formatIsoToVnDate(toVnDateString(first.date));
+      return NextResponse.json(
+        {
+          error: `Buổi học môn "${course.name}" vào ${dateVn} (${parsed.startTime}–${parsed.endTime}) đã tồn tại trong lịch.`,
+          alreadyExists: true,
+        },
+        { status: 409 }
+      );
+    }
+
     return NextResponse.json(
       {
         ...first,
@@ -153,7 +196,7 @@ export async function POST(req: NextRequest) {
         conflicts: allConflicts,
         alreadyExists,
       },
-      { status: alreadyExists ? 200 : 201 }
+      { status: 201 }
     );
   } catch (error) {
     return handleApiError(error, 'Không thể tạo buổi học');

@@ -32,6 +32,7 @@ import {
   Minimize2,
   Save,
   ArrowDownToLine,
+  Eraser,
 } from 'lucide-react';
 import {
   cn,
@@ -70,6 +71,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui/toast';
 
 const RichTextEditor = dynamic(
@@ -266,6 +268,8 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
   const [loadingCourseSessions, setLoadingCourseSessions] = React.useState(false);
   const [targetSessionId, setTargetSessionId] = React.useState('');
   const [copyingToSession, setCopyingToSession] = React.useState(false);
+  const [clearNotesConfirmOpen, setClearNotesConfirmOpen] = React.useState(false);
+  const [clearingNotes, setClearingNotes] = React.useState(false);
 
   const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedRef = React.useRef({
@@ -305,6 +309,7 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
     setCopyMode('append');
     setShowPrevSession(false);
     setTargetSessionId('');
+    setClearNotesConfirmOpen(false);
   }, [sessionId, initialContent, initialPersonalNote]);
 
   React.useEffect(() => {
@@ -674,10 +679,52 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
     return null;
   };
 
+  const hasAnyNotes = Boolean(
+    htmlToPlainText(content) || htmlToPlainText(personalNote)
+  );
+
+  const handleClearNotes = React.useCallback(async () => {
+    if (clearingNotes) return;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    setClearingNotes(true);
+    setSaveState('saving');
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: '', personalNote: '' }),
+      });
+      if (!res.ok) throw new Error('Không thể xóa nội dung ghi chú');
+      setContent('');
+      setPersonalNote('');
+      lastSavedRef.current = { content: '', personalNote: '' };
+      latestDraftRef.current = { content: '', personalNote: '' };
+      const savedTime = new Date().toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setLastSavedAt(savedTime);
+      setSaveState('saved');
+      setClearNotesConfirmOpen(false);
+      setLiveStatus('Đã xóa nội dung ghi chú');
+      onPersistedRef.current('', '');
+      toast.success('Đã xóa nội dung ghi chú (buổi học vẫn được giữ nguyên)');
+    } catch {
+      setSaveState('error');
+      toast.error('Không thể xóa nội dung ghi chú');
+    } finally {
+      setClearingNotes(false);
+    }
+  }, [clearingNotes, sessionId]);
+
   const renderTemplatePopover = (
     openState: boolean,
     setOpenState: (next: boolean) => void,
-    contentClassName?: string
+    contentClassName?: string,
+    align: 'start' | 'end' = 'start'
   ) => (
     <Popover open={openState} onOpenChange={setOpenState}>
       <PopoverTrigger asChild>
@@ -691,7 +738,12 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
           <span>Mẫu</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className={cn('w-72 p-2 space-y-1', contentClassName)}>
+      <PopoverContent
+        align={align}
+        side="bottom"
+        collisionPadding={12}
+        className={cn('w-64 sm:w-72 max-w-[calc(100vw-2rem)] p-2 space-y-1', contentClassName)}
+      >
         <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           Chèn mẫu ghi chú
         </p>
@@ -866,6 +918,20 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
               )}
             </PopoverContent>
           </Popover>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!hasAnyNotes || clearingNotes}
+            onClick={() => setClearNotesConfirmOpen(true)}
+            aria-label="Xóa nội dung ghi chú"
+            title="Xóa nội dung ghi chú (giữ nguyên buổi học)"
+            className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 disabled:opacity-40"
+          >
+            <Eraser className="h-3 w-3" />
+            <span className="hidden sm:inline">Xóa ghi chú</span>
+          </Button>
 
           <Button
             type="button"
@@ -1118,7 +1184,7 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
                   ))}
                 </div>
 
-                {renderTemplatePopover(focusTemplateOpen, setFocusTemplateOpen, 'z-[70]')}
+                {renderTemplatePopover(focusTemplateOpen, setFocusTemplateOpen, 'z-[70]', 'end')}
 
                 <Button
                   type="button"
@@ -1195,6 +1261,17 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
+
+      <ConfirmDialog
+        open={clearNotesConfirmOpen}
+        onOpenChange={setClearNotesConfirmOpen}
+        title="Xóa nội dung ghi chú?"
+        description="Chỉ xóa nội dung bài giảng và ghi chú cá nhân của buổi học này. Buổi học, thời khóa biểu, checklist và tài liệu đính kèm vẫn được giữ nguyên."
+        confirmLabel={clearingNotes ? 'Đang xóa...' : 'Xóa nội dung ghi chú'}
+        cancelLabel="Giữ lại"
+        variant="destructive"
+        onConfirm={() => void handleClearNotes()}
+      />
     </section>
   );
 });

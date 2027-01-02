@@ -16,6 +16,7 @@ import type {
 import { format } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import { getVnNowHHMM, toVnDateString } from '@/lib/timezone';
+import { findHolidaysForDate, type HolidayRecord } from '@/lib/vn-holidays';
 import {
   ChevronLeft,
   ChevronRight,
@@ -72,6 +73,8 @@ export interface WeekViewSession {
 
 export interface WeekViewProps {
   sessions: WeekViewSession[];
+  holidays?: HolidayRecord[];
+  showHolidaySessions?: boolean;
   loading?: boolean;
   active?: boolean;
   selectedSessionId?: string | null;
@@ -288,6 +291,8 @@ export function WeekViewSkeleton() {
 
 export function WeekView({
   sessions,
+  holidays = [],
+  showHolidaySessions = false,
   loading = false,
   active = true,
   selectedSessionId = null,
@@ -390,6 +395,11 @@ export function WeekView({
     };
   }, [compact, measureShiftRail]);
 
+  const visibleSessions = useMemo(() => {
+    if (showHolidaySessions) return sessions;
+    return sessions.filter((s) => s.status !== 'holiday');
+  }, [sessions, showHolidaySessions]);
+
   const { slotMinTime, slotMaxTime, hasEveningSession, visibleShifts, lunchGap } =
     useMemo(() => {
       const ca1StartM = parseTimeToMinutes(effectivePeriods[1]?.start, 7 * 60);
@@ -403,7 +413,7 @@ export function WeekView({
       let latestSessionM = ca4EndM;
       let hasEvening = false;
 
-      for (const s of sessions) {
+      for (const s of visibleSessions) {
         const startM = parseTimeToMinutes(normalizeTime(s.startTime), ca1StartM);
         const endM = parseTimeToMinutes(normalizeTime(s.endTime), ca4EndM);
         if (startM < earliestSessionM) earliestSessionM = startM;
@@ -457,12 +467,12 @@ export function WeekView({
         visibleShifts: shifts,
         lunchGap: lunch,
       };
-    }, [sessions, effectivePeriods]);
+    }, [visibleSessions, effectivePeriods]);
 
   useEffect(() => {
     const id = requestAnimationFrame(measureShiftRail);
     return () => cancelAnimationFrame(id);
-  }, [compact, slotMinTime, slotMaxTime, axisMode, calendarMode, sessions.length, measureShiftRail]);
+  }, [compact, slotMinTime, slotMaxTime, axisMode, calendarMode, visibleSessions.length, measureShiftRail]);
 
   const isCurrentWeekDisplayed = useMemo(() => {
     if (!currentWeekBounds || !nowInfo) return true;
@@ -475,8 +485,8 @@ export function WeekView({
   const overlappingIds = useMemo(() => {
     const conflicts = new Set<string>();
     const byDate = new Map<string, Array<{ id: string; start: string; end: string }>>();
-    for (const s of sessions) {
-      if (s.status === 'cancelled') continue;
+    for (const s of visibleSessions) {
+      if (s.status === 'cancelled' || s.status === 'holiday') continue;
       const key = toVnDateString(s.date);
       const item = { id: s.id, start: normalizeTime(s.startTime), end: normalizeTime(s.endTime) };
       const list = byDate.get(key);
@@ -498,16 +508,17 @@ export function WeekView({
       }
     }
     return conflicts;
-  }, [sessions]);
+  }, [visibleSessions]);
 
   const events: EventInput[] = useMemo(() => {
-    return sessions.map((session) => {
+    return visibleSessions.map((session) => {
       const startNorm = normalizeTime(session.startTime);
       const endNorm = normalizeTime(session.endTime);
       const dateKey = toVnDateString(session.date);
       const isOngoing =
         Boolean(nowInfo) &&
         session.status !== 'cancelled' &&
+        session.status !== 'holiday' &&
         dateKey === nowInfo?.todayKey &&
         nowInfo.hhmm >= startNorm &&
         nowInfo.hhmm <= endNorm;
@@ -538,12 +549,12 @@ export function WeekView({
         },
       };
     });
-  }, [sessions, nowInfo, overlappingIds, selectedSessionId]);
+  }, [visibleSessions, nowInfo, overlappingIds, selectedSessionId]);
 
   // Group sessions by day of week for mobile Agenda mode
   const groupedWeekDays = useMemo(() => {
     const byDate = new Map<string, WeekViewSession[]>();
-    for (const s of sessions) {
+    for (const s of visibleSessions) {
       const key = toVnDateString(s.date);
       const list = byDate.get(key);
       if (list) list.push(s);
@@ -563,10 +574,11 @@ export function WeekView({
         dateKey,
         displayDate: format(dayDate, 'dd/MM'),
         isToday: nowInfo?.todayKey === dateKey,
+        holidays: findHolidaysForDate(dateKey, holidays),
         items: byDate.get(dateKey) || [],
       };
     });
-  }, [sessions, currentWeekBounds, nowInfo]);
+  }, [visibleSessions, holidays, currentWeekBounds, nowInfo]);
 
   const handleDatesSet = useCallback(
     (arg: DatesSetArg) => {
@@ -660,6 +672,8 @@ export function WeekView({
     };
 
     const isCancelled = props.status === 'cancelled';
+    const isHoliday = props.status === 'holiday';
+    const isMutedCard = isCancelled || isHoliday;
     const isCompleted = props.status === 'completed';
     const palette = getCoursePalette(props.color);
     const statusLabel = props.status ? (SESSION_STATUS_LABELS[props.status] || props.status) : '';
@@ -680,25 +694,27 @@ export function WeekView({
     return (
       <div
         title={tooltipText}
-        style={isCancelled ? undefined : palette.cssVars}
+        style={isMutedCard ? undefined : palette.cssVars}
         className={cn(
           'group h-full w-full rounded-lg border border-l-[4px] px-1.5 py-1 overflow-hidden flex flex-col justify-between leading-tight select-none transition-all duration-150 cursor-pointer',
           isCancelled
             ? 'bg-slate-100/95 border-slate-300 border-l-rose-500 text-slate-600 dark:bg-slate-900/90 dark:border-slate-700 dark:border-l-rose-500 dark:text-slate-400'
-            : 'bg-[var(--c-bg)] hover:bg-[var(--c-bg-hover)] border-[var(--c-border)] border-l-[var(--c-accent)] text-[var(--c-text)] dark:bg-[var(--c-dark-bg)] dark:hover:bg-[var(--c-dark-bg-hover)] dark:border-[var(--c-dark-border)] dark:text-[var(--c-dark-text)] shadow-sm hover:shadow-md hover:-translate-y-[1px]',
+            : isHoliday
+              ? 'bg-amber-50/95 border-amber-200 border-l-amber-500 text-amber-900 dark:bg-amber-950/60 dark:border-amber-800 dark:border-l-amber-400 dark:text-amber-100'
+              : 'bg-[var(--c-bg)] hover:bg-[var(--c-bg-hover)] border-[var(--c-border)] border-l-[var(--c-accent)] text-[var(--c-text)] dark:bg-[var(--c-dark-bg)] dark:hover:bg-[var(--c-dark-bg-hover)] dark:border-[var(--c-dark-border)] dark:text-[var(--c-dark-text)] shadow-sm hover:shadow-md hover:-translate-y-[1px]',
           props.isOngoing && 'ring-2 ring-rose-500/80 shadow-sm',
           props.isSelected && 'ring-2 ring-primary ring-offset-1 ring-offset-background shadow-md z-30'
         )}
       >
         <div className="space-y-0.5 min-w-0">
-          <div className="flex flex-nowrap items-center justify-between gap-1 text-[9px] xl:text-[10px] font-medium tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-[9px] xl:text-[10px] font-medium tabular-nums">
             <span
               className={cn(
-                'font-semibold tracking-tighter whitespace-nowrap min-w-0 truncate',
-                !isCancelled && 'text-[var(--c-sub)] dark:text-[var(--c-dark-sub)]'
+                'font-semibold tracking-tighter whitespace-nowrap shrink-0',
+                !isMutedCard && 'text-[var(--c-sub)] dark:text-[var(--c-dark-sub)]'
               )}
             >
-              {props.startTime}-{props.endTime}
+              {props.startTime}–{props.endTime}
             </span>
 
             <div className="flex items-center gap-0.5 shrink-0">
@@ -706,7 +722,7 @@ export function WeekView({
                 <span
                   className={cn(
                     'rounded px-1 py-[1px] text-[8.5px] xl:text-[9.5px] font-bold leading-none whitespace-nowrap',
-                    isCancelled
+                    isMutedCard
                       ? 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                       : 'bg-[var(--c-badge)] dark:bg-[var(--c-dark-badge)] text-[var(--c-text)] dark:text-[var(--c-dark-text)]'
                   )}
@@ -714,7 +730,7 @@ export function WeekView({
                   {shiftLabel}
                 </span>
               )}
-              {props.isOverlapping && !isCancelled && (
+              {props.isOverlapping && !isMutedCard && (
                 <span
                   className="rounded bg-amber-500/20 text-amber-800 dark:bg-amber-500/25 dark:text-amber-200 px-1 py-0.5 text-[9px] font-semibold"
                   title="Trùng giờ"
@@ -730,6 +746,10 @@ export function WeekView({
               ) : isCancelled ? (
                 <span className="rounded bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300 px-1 py-0.5 text-[9px] font-semibold">
                   {SESSION_STATUS_LABELS.cancelled}
+                </span>
+              ) : isHoliday ? (
+                <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200 px-1 py-0.5 text-[9px] font-semibold">
+                  {SESSION_STATUS_LABELS.holiday}
                 </span>
               ) : props.type === 'makeup' ? (
                 <span className="rounded bg-[var(--c-badge)] dark:bg-[var(--c-dark-badge)] px-1 py-0.5 text-[9px] font-semibold">
@@ -833,6 +853,11 @@ export function WeekView({
       const dow = arg.date.getDay();
       const dayMeta = WEEKDAY_LABELS.find((d) => d.dow === dow);
       const dayNum = format(arg.date, 'dd/MM');
+      const dayHolidays = findHolidaysForDate(dateKey, holidays);
+      const hasHoliday = dayHolidays.length > 0;
+      const holidayTooltip = hasHoliday
+        ? `Nghỉ lễ: ${dayHolidays.map((h) => h.name).join(', ')}`
+        : '';
 
       return (
         <button
@@ -844,17 +869,24 @@ export function WeekView({
             }
           }}
           title={
-            calendarMode === 'timeGridWeek'
-              ? `Xem chi tiết ngày ${dayMeta?.full || ''} (${dayNum})`
-              : `${dayMeta?.full || ''} (${dayNum})`
+            [
+              calendarMode === 'timeGridWeek'
+                ? `Xem chi tiết ngày ${dayMeta?.full || ''} (${dayNum})`
+                : `${dayMeta?.full || ''} (${dayNum})`,
+              holidayTooltip,
+            ]
+              .filter(Boolean)
+              .join(' — ')
           }
           className={cn(
             'w-full flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg transition-colors cursor-pointer',
             arg.isToday
               ? 'bg-primary/10 text-primary'
-              : isSelected
-                ? 'bg-muted text-foreground'
-                : 'hover:bg-muted/60 text-foreground'
+              : hasHoliday
+                ? 'bg-amber-50/80 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
+                : isSelected
+                  ? 'bg-muted text-foreground'
+                  : 'hover:bg-muted/60 text-foreground'
           )}
         >
           <span className="text-[11px] font-semibold uppercase tracking-wider opacity-80">
@@ -868,14 +900,19 @@ export function WeekView({
           >
             {dayNum}
           </span>
+          {hasHoliday && (
+            <span className="max-w-full truncate rounded bg-amber-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-amber-700 dark:text-amber-300">
+              {dayHolidays[0].name}
+            </span>
+          )}
         </button>
       );
     },
-    [calendarMode, selectedDateKey, switchCalendarMode]
+    [calendarMode, holidays, selectedDateKey, switchCalendarMode]
   );
 
-  const showInitialSkeleton = loading && sessions.length === 0;
-  const showEmptyBanner = !loading && sessions.length === 0;
+  const showInitialSkeleton = loading && visibleSessions.length === 0;
+  const showEmptyBanner = !loading && visibleSessions.length === 0;
 
   return (
     <div className="space-y-3">
@@ -971,43 +1008,6 @@ export function WeekView({
             >
               <Rows3 className="w-3 h-3" />
               Theo thứ
-            </button>
-          </div>
-
-          {/* Day / Week View Switcher */}
-          <div
-            role="group"
-            aria-label="Chế độ xem lịch"
-            className={cn(
-              'inline-flex items-center rounded-lg border bg-background p-0.5 text-xs',
-              mobileMode === 'agenda' && 'hidden md:inline-flex'
-            )}
-          >
-            <button
-              type="button"
-              aria-pressed={calendarMode === 'timeGridWeek'}
-              onClick={() => switchCalendarMode('timeGridWeek')}
-              className={cn(
-                'px-2.5 py-1 rounded-md font-medium transition-colors',
-                calendarMode === 'timeGridWeek'
-                  ? 'bg-primary text-primary-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              Tuần
-            </button>
-            <button
-              type="button"
-              aria-pressed={calendarMode === 'timeGridDay'}
-              onClick={() => switchCalendarMode('timeGridDay')}
-              className={cn(
-                'px-2.5 py-1 rounded-md font-medium transition-colors',
-                calendarMode === 'timeGridDay'
-                  ? 'bg-primary text-primary-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              Ngày
             </button>
           </div>
 
@@ -1239,9 +1239,21 @@ export function WeekView({
                         Hôm nay
                       </Badge>
                     )}
+                    {day.holidays.length > 0 && (
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] px-1.5 py-0 border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                      >
+                        {day.holidays[0].name}
+                      </Badge>
+                    )}
                   </div>
                   <span className="text-xs text-muted-foreground">
-                    {day.items.length > 0 ? `${day.items.length} buổi` : 'Trống'}
+                    {day.items.length > 0
+                      ? `${day.items.length} buổi`
+                      : day.holidays.length > 0
+                        ? 'Nghỉ lễ'
+                        : 'Trống'}
                   </span>
                 </div>
 
@@ -1331,10 +1343,11 @@ export function WeekView({
             'flex items-stretch',
             // Seamless divider between vertical Shift Rail and FullCalendar Time Axis
             '[&_.fc-scrollgrid]:!rounded-l-none [&_.fc-scrollgrid]:!border-l-0',
-            // Prominent red current-time indicator line + glowing dot
+            // Prominent red current-time indicator line + dot clipped cleanly inside today's column
             '[&_.fc-timegrid-now-indicator-line]:border-t-2 [&_.fc-timegrid-now-indicator-line]:border-rose-500 [&_.fc-timegrid-now-indicator-line]:z-20',
-            "[&_.fc-timegrid-now-indicator-line]:before:content-[''] [&_.fc-timegrid-now-indicator-line]:before:absolute [&_.fc-timegrid-now-indicator-line]:before:-left-1.5 [&_.fc-timegrid-now-indicator-line]:before:-top-[5px] [&_.fc-timegrid-now-indicator-line]:before:h-2.5 [&_.fc-timegrid-now-indicator-line]:before:w-2.5 [&_.fc-timegrid-now-indicator-line]:before:rounded-full [&_.fc-timegrid-now-indicator-line]:before:bg-rose-500 [&_.fc-timegrid-now-indicator-line]:before:ring-4 [&_.fc-timegrid-now-indicator-line]:before:ring-rose-500/25",
-            '[&_.fc-timegrid-now-indicator-arrow]:border-rose-500',
+            "[&_.fc-timegrid-now-indicator-line]:before:content-[''] [&_.fc-timegrid-now-indicator-line]:before:absolute [&_.fc-timegrid-now-indicator-line]:before:left-0 [&_.fc-timegrid-now-indicator-line]:before:-top-[5px] [&_.fc-timegrid-now-indicator-line]:before:h-2 [&_.fc-timegrid-now-indicator-line]:before:w-2 [&_.fc-timegrid-now-indicator-line]:before:rounded-full [&_.fc-timegrid-now-indicator-line]:before:bg-rose-500 [&_.fc-timegrid-now-indicator-line]:before:ring-2 [&_.fc-timegrid-now-indicator-line]:before:ring-rose-500/25",
+            '[&_.fc-timegrid-now-indicator-arrow]:hidden',
+            '[&_.fc-timegrid-cols]:overflow-hidden',
             '[&_.fc-timegrid-event_.fc-event-main]:p-0.5',
             '[&_.fc-timegrid-col.fc-day-today]:bg-primary/[0.025]',
             '[&_.fc-col-header-cell.fc-day-today]:bg-primary/10 [&_.fc-col-header-cell.fc-day-today_.fc-col-header-cell-cushion]:text-primary [&_.fc-col-header-cell.fc-day-today_.fc-col-header-cell-cushion]:font-bold',
@@ -1456,17 +1469,20 @@ export function WeekView({
                   top: `${railGeometry.top}px`,
                   height: `${railGeometry.height}px`,
                 }}
-                className="pointer-events-none absolute left-[48px] right-0 z-[1] grid grid-cols-7"
+                className="pointer-events-none absolute left-[48px] right-0 z-[2] grid grid-cols-7"
               >
                 {groupedWeekDays.map((day) => (
-                  <div key={day.dateKey} className="flex items-center justify-center">
+                  <div
+                    key={day.dateKey}
+                    className="flex items-start justify-center pt-7 sm:pt-9"
+                  >
                     {day.items.length === 0 && (
                       <button
                         type="button"
                         onClick={() => onOpenMakeup?.()}
                         disabled={!onOpenMakeup}
                         className={cn(
-                          'pointer-events-auto rounded-lg border border-dashed border-border/60 bg-background/60 px-2 py-1 text-[10px] font-medium text-muted-foreground/75 backdrop-blur-[1px] transition-colors',
+                          'pointer-events-auto rounded-lg border border-dashed border-border/60 bg-background/85 px-2 py-1 text-[10px] font-medium text-muted-foreground/80 backdrop-blur-[1px] transition-colors',
                           onOpenMakeup && 'hover:border-primary/50 hover:text-primary hover:bg-primary/5 cursor-pointer'
                         )}
                       >

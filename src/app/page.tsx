@@ -14,6 +14,7 @@ import {
   StickyNote,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/ui/brand-logo';
+import { PublicThemeToggle } from '@/components/layout/public-theme-toggle';
 import { auth } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -90,6 +91,7 @@ export default async function HomePage() {
           </nav>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <PublicThemeToggle />
             <Button variant="ghost" size="sm" className="px-2.5 sm:px-3" asChild>
               <Link href="/login">Đăng nhập</Link>
             </Button>
@@ -204,16 +206,16 @@ export default async function HomePage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-3.5 flex items-center justify-between gap-3">
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
                       Deadline sắp tới
                     </p>
-                    <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2 sm:truncate mt-0.5">
+                    <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">
                       Báo cáo bài tập lớn Nhập môn AI — Còn 2 ngày
                     </p>
                   </div>
-                  <Badge variant="outline" className="shrink-0 border-amber-500/30 text-amber-700 dark:text-amber-300">
+                  <Badge variant="outline" className="shrink-0 self-start sm:self-center border-amber-500/30 text-amber-700 dark:text-amber-300">
                     Ưu tiên cao
                   </Badge>
                 </div>
@@ -323,13 +325,32 @@ export default async function HomePage() {
         </section>
       </main>
 
-      <footer className="border-t border-border/70 py-6 bg-card/50">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2 font-medium text-foreground">
-            <BrandLogo size={20} className="w-5 h-5 rounded-md" />
-            <span>WebSchedule</span>
+      <footer className="border-t border-border/70 py-8 bg-card/50">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 font-medium text-foreground">
+              <BrandLogo size={20} className="w-5 h-5 rounded-md" />
+              <span>WebSchedule</span>
+            </div>
+            <nav aria-label="Liên kết chân trang" className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+              <Link href="/terms" className="hover:text-foreground transition-colors">
+                Điều khoản sử dụng
+              </Link>
+              <Link href="/privacy" className="hover:text-foreground transition-colors">
+                Chính sách bảo mật
+              </Link>
+              <a
+                href="mailto:support@webscheduleai.app"
+                className="hover:text-foreground transition-colors"
+              >
+                Liên hệ hỗ trợ
+              </a>
+            </nav>
           </div>
-          <p>Quản lý lịch học, bài tập và kỳ thi thông minh dành cho sinh viên Việt Nam.</p>
+          <div className="border-t border-border/60 pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-muted-foreground text-center sm:text-left">
+            <p>Quản lý lịch học, bài tập và kỳ thi thông minh dành cho sinh viên Việt Nam.</p>
+            <p>© {new Date().getFullYear()} WebSchedule. Bảo lưu mọi quyền.</p>
+          </div>
         </div>
       </footer>
     </div>

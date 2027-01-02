@@ -9,6 +9,7 @@ import {
   ClipboardPaste,
   Image as ImageIcon,
   Loader2,
+  RefreshCw,
   Trash2,
   Upload,
   X,
@@ -102,6 +103,7 @@ export function ExamOcrDialog({
 }: ExamOcrDialogProps) {
   const [recognizing, setRecognizing] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+  const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const [fileName, setFileName] = React.useState('');
   const [ocrError, setOcrError] = React.useState('');
@@ -116,6 +118,7 @@ export function ExamOcrDialog({
   }, [previewUrl]);
 
   const clearImage = React.useCallback(() => {
+    setSelectedFile(null);
     setPreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
@@ -141,6 +144,7 @@ export function ExamOcrDialog({
         return;
       }
 
+      setSelectedFile(file);
       const nextUrl = URL.createObjectURL(file);
       setPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
@@ -158,7 +162,10 @@ export function ExamOcrDialog({
         const res = await fetch('/api/import/image', { method: 'POST', body: formData });
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          throw new Error(data?.error || `Không thể nhận diện lịch thi từ ảnh (HTTP ${res.status})`);
+          throw new Error(
+            data?.error ||
+              'Hệ thống AI OCR đang bận hoặc tạm gián đoạn. Ảnh đã chọn vẫn được giữ nguyên — hãy nhấn "Thử lại".'
+          );
         }
 
         const parsedRows: OcrExamRow[] = (Array.isArray(data?.rows) ? data.rows : []).map(
@@ -467,13 +474,28 @@ export function ExamOcrDialog({
           {ocrError && !recognizing && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+              className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
             >
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-semibold">Nhận diện ảnh thất bại</p>
-                <p>{ocrError}</p>
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">Nhận diện ảnh thất bại</p>
+                  <p>{ocrError}</p>
+                </div>
               </div>
+              {selectedFile && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={recognizing || saving}
+                  onClick={() => void handleRecognize(selectedFile)}
+                  className="h-7 shrink-0 gap-1.5 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive self-end sm:self-center"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Thử lại</span>
+                </Button>
+              )}
             </div>
           )}
 

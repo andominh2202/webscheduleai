@@ -65,6 +65,10 @@ type AssignmentTab = 'all' | 'pending' | 'overdue' | 'completed';
 function useDebouncedValue<T>(value: T, delay = 200): T {
   const [debounced, setDebounced] = React.useState(value);
   React.useEffect(() => {
+    if (typeof value === 'string' && value === '') {
+      setDebounced(value);
+      return;
+    }
     const id = setTimeout(() => setDebounced(value), delay);
     return () => clearTimeout(id);
   }, [value, delay]);
@@ -287,7 +291,7 @@ function AssignmentsPageContent() {
     (showCompleted ? completedList.length : 0);
 
   const hasActiveFilters =
-    Boolean(searchQuery.trim()) ||
+    Boolean(searchQuery.trim() || debouncedSearch.trim()) ||
     courseFilter !== 'all' ||
     priorityFilter !== 'all' ||
     statusTab !== 'all';

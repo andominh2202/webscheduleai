@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ClipboardList, Loader2 } from 'lucide-react';
 import { AssignmentFormData, assignmentSchema } from '@/lib/validations';
@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
+import { VnDateInput } from '@/components/ui/vn-date-input';
 
 export interface AssignmentCourseOption {
   id: string;
@@ -115,7 +116,7 @@ export function AssignmentFormDialog({
     formState: { errors },
   } = form;
 
-  const watchedDueDate = watch('dueDate');
+  const watchedDueDate = useWatch({ control, name: 'dueDate' });
   const watchedCourseId = watch('courseId');
   const wasOpenRef = React.useRef(false);
   const activeAssignmentIdRef = React.useRef<string | null>(null);
@@ -289,14 +290,19 @@ export function AssignmentFormDialog({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
               <Label htmlFor="assignment-dueDate">
-                Hạn nộp <span className="text-destructive">*</span>
+                Hạn nộp (dd/mm/yyyy) <span className="text-destructive">*</span>
               </Label>
-              <Input
-                id="assignment-dueDate"
-                type="date"
-                aria-invalid={Boolean(errors.dueDate)}
-                aria-describedby={errors.dueDate ? 'assignment-due-error' : undefined}
-                {...register('dueDate')}
+              <Controller
+                control={control}
+                name="dueDate"
+                render={({ field }) => (
+                  <VnDateInput
+                    id="assignment-dueDate"
+                    value={field.value || ''}
+                    onChange={(iso) => field.onChange(iso)}
+                    aria-label="Hạn nộp"
+                  />
+                )}
               />
               {errors.dueDate && (
                 <p id="assignment-due-error" role="alert" className="text-xs text-destructive">
@@ -311,16 +317,18 @@ export function AssignmentFormDialog({
                     <button
                       key={opt.label}
                       type="button"
+                      aria-pressed={active}
                       onClick={() =>
                         setValue('dueDate', targetDate, {
                           shouldDirty: true,
                           shouldValidate: true,
+                          shouldTouch: true,
                         })
                       }
                       className={cn(
                         'rounded-full border px-2 py-0.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                         active
-                          ? 'border-primary bg-primary/10 text-primary font-medium'
+                          ? 'border-primary bg-primary text-primary-foreground font-medium shadow-2xs'
                           : 'bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground'
                       )}
                     >

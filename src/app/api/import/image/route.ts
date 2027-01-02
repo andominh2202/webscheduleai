@@ -16,12 +16,13 @@ import {
   parseOcrDay,
 } from '@/lib/schedule-import';
 import {
-  extractJsonArrayFromLlm,
   parseExamOcrRows,
   VIETNAMESE_EXAM_OCR_PROMPT,
 } from '@/lib/exam-ocr';
+import { callOpenRouterVisionOcr, type OcrImagePart } from '@/lib/openrouter-ocr';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 type OcrMode = 'schedule' | 'exam';
 
@@ -53,10 +54,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = process.env.OPENROUTER_API_KEY;
+    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json(
-        { error: 'Chưa cấu hình OPENROUTER_API_KEY trên Vercel để nhận diện ảnh.' },
+        {
+          error:
+            'Dịch vụ nhận diện ảnh AI tạm thời chưa sẵn sàng. Bạn vẫn có thể nhập lịch bằng tệp Excel/CSV hoặc nhập thủ công.',
+        },
         { status: 503 }
       );
     }
@@ -76,7 +80,7 @@ export async function POST(req: NextRequest) {
     }
 
     let totalSize = 0;
-    const encodedImages: Array<{ type: 'image_url'; image_url: { url: string } }> = [];
+    const encodedImages: OcrImagePart[] = [];
     for (const f of rawFiles) {
       if (f.size === 0 || f.size > 5 * 1024 * 1024) {
         return NextResponse.json(
@@ -112,108 +116,20 @@ export async function POST(req: NextRequest) {
         ? ` Người dùng gửi ${rawFiles.length} ảnh cùng lúc (ví dụ: 1 ảnh lưới TKB tuần có Thứ/Giờ/Phòng và 1 ảnh bảng danh sách học phần có Từ ngày/Đến ngày/Tuần học/Tín chỉ). Hãy đối chiếu theo Mã học phần và Tên môn học để GỘP đầy đủ thông tin từ tất cả các ảnh vào cùng từng buổi học (đủ Thứ, Ca/Giờ, Phòng, Từ ngày, Đến ngày, Tuần học). Không tạo dòng riêng chỉ có ngày nếu môn đó đã có lịch ở ảnh khác.`
         : '';
     const prompt = (mode === 'exam' ? EXAM_PROMPT : SCHEDULE_PROMPT) + multiImageInstruction;
-    const model = process.env.OPENROUTER_MODEL?.trim();
-    if (!model || !model.endsWith(':free')) {
-      return NextResponse.json(
-        { error: 'Cấu hình OPENROUTER_MODEL bằng model :free hỗ trợ ảnh để tránh phát sinh phí.' },
-        { status: 503 }
-      );
-    }
 
-    const requestBody = {
-      model,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: prompt + ' Không giải thích, không suy luận thành lời. Xuất ngay JSON array ngắn gọn hợp lệ.',
-            },
-            ...encodedImages,
-          ],
-        },
-      ],
-      temperature: 0,
-      max_tokens: 8000,
-      reasoning: { effort: 'none' },
-    };
-
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(requestBody),
-      signal: AbortSignal.timeout(60000),
+    const ocrResult = await callOpenRouterVisionOcr({
+      apiKey,
+      prompt,
+      images: encodedImages,
+      maxTokens: 8000,
+      mode,
     });
 
-    if (!res.ok) {
-      const errorBody = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-      const reason = (errorBody?.error?.message || '').slice(0, 300);
-      console.error('[OpenRouter OCR] upstream failure', { model, mode, status: res.status, reason });
-      const message =
-        res.status === 401 || res.status === 403
-          ? 'OpenRouter từ chối API key hoặc quyền truy cập.'
-          : res.status === 402
-            ? 'OpenRouter yêu cầu credits hoặc hạn mức key 0 USD đang chặn yêu cầu.'
-            : res.status === 404
-              ? 'OpenRouter không tìm thấy model đã chọn. Kiểm tra OPENROUTER_MODEL.'
-              : res.status === 429
-                ? 'OpenRouter hết hạn mức miễn phí. Thử lại sau.'
-                : `OpenRouter trả lỗi HTTP ${res.status}.`;
-      return NextResponse.json({ error: message }, { status: res.status === 429 ? 429 : 502 });
+    if (!ocrResult.ok) {
+      return NextResponse.json({ error: ocrResult.error }, { status: ocrResult.status });
     }
 
-    const result = (await res.json()) as {
-      choices?: Array<{ finish_reason?: string; message?: { content?: string | Array<{ text?: string }> } }>;
-      error?: { message?: string };
-    };
-    const choice = result.choices?.[0];
-    const content = choice?.message?.content;
-    const rawText =
-      typeof content === 'string'
-        ? content
-        : Array.isArray(content)
-          ? content.map((p) => p.text || '').join('')
-          : '';
-    const raw = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-
-    if (!raw) {
-      console.error('[OpenRouter OCR] empty completion', {
-        model,
-        mode,
-        finishReason: choice?.finish_reason,
-        upstreamError: result.error?.message,
-      });
-      return NextResponse.json(
-        {
-          error:
-            choice?.finish_reason === 'length'
-              ? 'Model đã hết token trước khi xuất kết quả OCR. Thử lại hoặc đổi model vision không suy luận.'
-              : 'Model không trả nội dung nhận diện. Thử model vision khác hoặc ảnh rõ hơn.',
-        },
-        { status: 502 }
-      );
-    }
-
-    const parsed = extractJsonArrayFromLlm(raw);
-    if (!parsed) {
-      console.error('[OpenRouter OCR] invalid completion JSON', {
-        model,
-        mode,
-        finishReason: choice?.finish_reason,
-        length: raw.length,
-        preview: raw.slice(0, 120),
-      });
-      return NextResponse.json(
-        {
-          error:
-            choice?.finish_reason === 'length'
-              ? 'Model trả dữ liệu quá dài và bị cắt. Hãy thử ảnh ít dòng hơn.'
-              : 'Model trả kết quả không đúng định dạng JSON. Hãy thử lại với ảnh rõ hơn.',
-        },
-        { status: 502 }
-      );
-    }
+    const parsed = ocrResult.parsed;
 
     if (mode === 'exam') {
       const rows = parseExamOcrRows(parsed, 80);

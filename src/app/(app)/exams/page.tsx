@@ -77,10 +77,23 @@ type ExamViewMode = 'list' | 'calendar';
 function useDebouncedValue<T>(value: T, delay = 200): T {
   const [debounced, setDebounced] = React.useState(value);
   React.useEffect(() => {
+    if (typeof value === 'string' && value === '') {
+      setDebounced(value);
+      return;
+    }
     const id = setTimeout(() => setDebounced(value), delay);
     return () => clearTimeout(id);
   }, [value, delay]);
   return debounced;
+}
+
+function formatExamRoom(room?: string | null): string | null {
+  const trimmed = room?.trim();
+  if (!trimmed) return null;
+  if (/^(p\.|phòng\b|hội\s*trường\b|giảng\s*đường\b|lab\b)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `P.${trimmed}`;
 }
 
 function getDaysDiff(dateStr: string): number {
@@ -300,7 +313,7 @@ function ExamsPageContent() {
     (showUpcoming ? upcomingExams.length : 0) + (showPast ? pastExams.length : 0);
 
   const hasActiveFilters =
-    Boolean(searchQuery.trim()) ||
+    Boolean(searchQuery.trim() || debouncedSearch.trim()) ||
     courseFilter !== 'all' ||
     typeFilter !== 'all' ||
     timeTab !== 'all';
@@ -397,7 +410,7 @@ function ExamsPageContent() {
               {(exam.room || exam.location) && (
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="h-3.5 w-3.5 shrink-0" />
-                  {[exam.room ? `P.${exam.room}` : null, exam.location]
+                  {[formatExamRoom(exam.room), exam.location]
                     .filter(Boolean)
                     .join(' • ')}
                 </span>
@@ -611,7 +624,7 @@ function ExamsPageContent() {
                 <div className="inline-flex rounded-lg border bg-muted/40 p-0.5">
                   {(
                     [
-                      { key: 'all', label: `Tất cả (${exams.length})` },
+                      { key: 'all', label: `Tất cả (${filteredAll.length})` },
                       { key: 'upcoming', label: `Sắp tới (${upcomingExams.length})` },
                       { key: 'past', label: `Đã qua (${pastExams.length})` },
                     ] as const

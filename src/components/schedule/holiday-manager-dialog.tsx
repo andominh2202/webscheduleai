@@ -81,6 +81,11 @@ export function HolidayManagerDialog({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'manage' | 'national'>('manage');
   const [form, setForm] = useState(DEFAULT_FORM);
+  const [formErrors, setFormErrors] = useState<{
+    name?: string;
+    startDate?: string;
+    endDate?: string;
+  }>({});
 
   const fetchHolidays = useCallback(async () => {
     setLoading(true);
@@ -170,22 +175,31 @@ export function HolidayManagerDialog({
       isActive: true,
       autoShift: true,
     });
+    setFormErrors({});
     setActiveTab('manage');
     toast.success(`Đã điền gợi ý ${tetSuggestion.name}. Bạn có thể chỉnh ngày rồi nhấn Lưu.`);
   };
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    const nextErrors: { name?: string; startDate?: string; endDate?: string } = {};
     if (!form.name.trim()) {
-      toast.error('Vui lòng nhập tên kỳ nghỉ');
-      return;
+      nextErrors.name = 'Vui lòng nhập tên kỳ nghỉ.';
     }
-    if (!form.startDate || !form.endDate) {
-      toast.error('Vui lòng chọn ngày bắt đầu và ngày kết thúc');
-      return;
+    if (!form.startDate) {
+      nextErrors.startDate = 'Vui lòng chọn ngày bắt đầu nghỉ.';
     }
-    if (form.endDate < form.startDate) {
-      toast.error('Ngày kết thúc phải sau hoặc bằng ngày bắt đầu');
+    if (!form.endDate) {
+      nextErrors.endDate = 'Vui lòng chọn ngày kết thúc nghỉ.';
+    } else if (form.startDate && form.endDate < form.startDate) {
+      nextErrors.endDate = 'Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.';
+    }
+
+    setFormErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      toast.error(
+        nextErrors.name || nextErrors.startDate || nextErrors.endDate || 'Kiểm tra lại thông tin kỳ nghỉ'
+      );
       return;
     }
 
@@ -217,6 +231,7 @@ export function HolidayManagerDialog({
           : `Đã thêm kỳ nghỉ và tự động giãn ${data.recalculatedSchedules ?? 0} lịch học.`
       );
       setForm(DEFAULT_FORM);
+      setFormErrors({});
       await fetchHolidays();
       await onChanged?.();
     } catch (error) {
@@ -317,6 +332,7 @@ export function HolidayManagerDialog({
           <TabsContent value="manage" className="space-y-4">
             <form
               onSubmit={handleSubmitForm}
+              noValidate
               className="rounded-xl border bg-muted/30 p-3.5 sm:p-4 space-y-3"
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -343,10 +359,18 @@ export function HolidayManagerDialog({
                   <Input
                     id="holiday-name"
                     placeholder="VD: Nghỉ Tết Nguyên Đán 2026, Nghỉ bù..."
+                    aria-invalid={Boolean(formErrors.name)}
                     value={form.name}
-                    onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                    required
+                    onChange={(e) => {
+                      setForm((f) => ({ ...f, name: e.target.value }));
+                      if (formErrors.name) setFormErrors((prev) => ({ ...prev, name: undefined }));
+                    }}
                   />
+                  {formErrors.name && (
+                    <p role="alert" className="text-xs text-destructive">
+                      {formErrors.name}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -377,15 +401,20 @@ export function HolidayManagerDialog({
                   <VnDateInput
                     id="holiday-start"
                     value={form.startDate}
-                    onChange={(iso) =>
+                    onChange={(iso) => {
                       setForm((f) => ({
                         ...f,
                         startDate: iso,
                         endDate: f.endDate && f.endDate >= iso ? f.endDate : iso,
-                      }))
-                    }
-                    required
+                      }));
+                      setFormErrors((prev) => ({ ...prev, startDate: undefined, endDate: undefined }));
+                    }}
                   />
+                  {formErrors.startDate && (
+                    <p role="alert" className="text-xs text-destructive">
+                      {formErrors.startDate}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="holiday-end" className="text-xs">
@@ -395,9 +424,16 @@ export function HolidayManagerDialog({
                     id="holiday-end"
                     value={form.endDate}
                     min={form.startDate || undefined}
-                    onChange={(iso) => setForm((f) => ({ ...f, endDate: iso }))}
-                    required
+                    onChange={(iso) => {
+                      setForm((f) => ({ ...f, endDate: iso }));
+                      setFormErrors((prev) => ({ ...prev, endDate: undefined }));
+                    }}
                   />
+                  {formErrors.endDate && (
+                    <p role="alert" className="text-xs text-destructive">
+                      {formErrors.endDate}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -565,12 +601,12 @@ export function HolidayManagerDialog({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <Select
                     value={String(selectedYear)}
                     onValueChange={(v) => setSelectedYear(Number(v))}
                   >
-                    <SelectTrigger className="w-[100px] h-8 text-xs">
+                    <SelectTrigger className="min-w-[126px] w-auto h-8 text-xs whitespace-nowrap">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

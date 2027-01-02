@@ -909,7 +909,7 @@ export default function DashboardPage() {
           </Card>
         </div>
 
-        {/* Right Column: Quick Actions, Upcoming Exams, Deadlines, Recent Notes */}
+        {/* Right Column: Quick Actions & Upcoming Exams */}
         <div className="lg:col-span-5 space-y-6">
           {/* Quick Actions */}
           <Card className="shadow-sm">
@@ -920,28 +920,28 @@ export default function DashboardPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {quickActions.map((action) => {
                   const Icon = action.icon;
                   return (
                     <Link
                       key={action.href}
                       href={action.href}
-                      className="group rounded-xl border p-3 hover:bg-muted/50 hover:border-primary/30 transition-all flex items-center gap-3"
+                      className="group rounded-xl border p-3 hover:bg-muted/50 hover:border-primary/30 transition-all flex items-start gap-2.5"
                     >
                       <div
                         className={cn(
-                          'h-9 w-9 rounded-lg flex items-center justify-center shrink-0 transition-transform group-hover:scale-105',
+                          'h-8 w-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 transition-transform group-hover:scale-105',
                           action.iconClass
                         )}
                       >
                         <Icon className="w-4 h-4" />
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium truncate group-hover:text-primary transition-colors">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium leading-snug group-hover:text-primary transition-colors">
                           {action.label}
                         </p>
-                        <p className="text-[11px] text-muted-foreground truncate">
+                        <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
                           {action.description}
                         </p>
                       </div>
@@ -1015,119 +1015,122 @@ export default function DashboardPage() {
               )}
             </CardContent>
           </Card>
-
-          {/* Nearest Deadlines */}
-          <Card className="shadow-sm">
-            <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ClipboardList className="w-4 h-4 text-amber-500" />
-                  <CardTitle className="text-base sm:text-lg">Bài tập sắp đến hạn</CardTitle>
-                </div>
-                <Button asChild variant="ghost" size="sm" className="gap-1 text-xs">
-                  <Link href="/assignments">
-                    Xem tất cả
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </Link>
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {data.nearestDeadlines.length > 0 ? (
-                <div className="space-y-2.5">
-                  {data.nearestDeadlines.map((assignment) => {
-                    const dueInfo = getDueBadgeInfo(assignment.dueDate, now);
-                    return (
-                      <Link
-                        key={assignment.id}
-                        href="/assignments"
-                        className="block rounded-xl border p-3 hover:bg-muted/50 transition-colors space-y-1.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-medium line-clamp-1">{assignment.title}</p>
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              'text-[10px] shrink-0',
-                              PRIORITY_BADGE_STYLES[assignment.priority] ||
-                                PRIORITY_BADGE_STYLES.medium
-                            )}
-                          >
-                            {PRIORITY_LABELS[assignment.priority] || assignment.priority}
-                          </Badge>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                          <span className="truncate">{assignment.course.name}</span>
-                          <Badge variant="outline" className={cn('text-[10px]', dueInfo.className)}>
-                            {dueInfo.label}
-                          </Badge>
-                        </div>
-                      </Link>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed p-5 text-center space-y-1.5">
-                  <CheckCircle2 className="w-7 h-7 text-emerald-500/70 mx-auto" />
-                  <p className="text-sm font-medium">Không có bài tập tồn đọng</p>
-                  <p className="text-xs text-muted-foreground">
-                    Tất cả bài tập hiện tại đã được hoàn thành.
-                  </p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Recent Notes / Activity */}
-          <Card className="shadow-sm">
-            <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-emerald-500" />
-                  <CardTitle className="text-base sm:text-lg">Ghi chú gần đây</CardTitle>
-                </div>
-                <Button asChild variant="ghost" size="sm" className="gap-1 text-xs">
-                  <Link href="/notes">
-                    Mở ghi chú
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </Link>
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {recentNotesWithPreview.length > 0 ? (
-                <div className="space-y-2.5">
-                  {recentNotesWithPreview.map(({ session, preview }) => (
-                    <button
-                      key={session.id}
-                      type="button"
-                      onClick={() => setSelectedSessionId(session.id)}
-                      className="w-full text-left rounded-xl border p-3 hover:bg-muted/50 transition-colors space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-primary truncate">
-                          {session.course.name}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground shrink-0">
-                          {formatShortDate(session.date)}
-                        </span>
-                      </div>
-                      <p className="text-xs text-muted-foreground line-clamp-2">{preview}</p>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed p-5 text-center space-y-1.5">
-                  <StickyNote className="w-7 h-7 text-muted-foreground/60 mx-auto" />
-                  <p className="text-sm font-medium">Chưa có ghi chú nào</p>
-                  <p className="text-xs text-muted-foreground">
-                    Ghi chú buổi học sẽ hiển thị tại đây để bạn ôn tập nhanh.
-                  </p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
         </div>
+      </div>
+
+      {/* Balanced Bottom Two-Column Row: Assignments To Do & Recent Notes */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        {/* Assignments To Do (includes overdue + upcoming) */}
+        <Card className="shadow-sm flex flex-col h-full">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ClipboardList className="w-4 h-4 text-amber-500" />
+                <CardTitle className="text-base sm:text-lg">Bài tập cần làm</CardTitle>
+              </div>
+              <Button asChild variant="ghost" size="sm" className="gap-1 text-xs">
+                <Link href="/assignments">
+                  Xem tất cả
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="flex-1">
+            {data.nearestDeadlines.length > 0 ? (
+              <div className="space-y-2.5">
+                {data.nearestDeadlines.map((assignment) => {
+                  const dueInfo = getDueBadgeInfo(assignment.dueDate, now);
+                  return (
+                    <Link
+                      key={assignment.id}
+                      href="/assignments"
+                      className="block rounded-xl border p-3 hover:bg-muted/50 transition-colors space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-medium line-clamp-1">{assignment.title}</p>
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            'text-[10px] shrink-0',
+                            PRIORITY_BADGE_STYLES[assignment.priority] ||
+                              PRIORITY_BADGE_STYLES.medium
+                          )}
+                        >
+                          {PRIORITY_LABELS[assignment.priority] || assignment.priority}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="truncate">{assignment.course.name}</span>
+                        <Badge variant="outline" className={cn('text-[10px]', dueInfo.className)}>
+                          {dueInfo.label}
+                        </Badge>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="h-full min-h-[140px] flex flex-col items-center justify-center rounded-xl border border-dashed p-5 text-center space-y-1.5">
+                <CheckCircle2 className="w-7 h-7 text-emerald-500/70 mx-auto" />
+                <p className="text-sm font-medium">Không có bài tập tồn đọng</p>
+                <p className="text-xs text-muted-foreground">
+                  Tất cả bài tập hiện tại đã được hoàn thành.
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Recent Notes / Activity */}
+        <Card className="shadow-sm flex flex-col h-full">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-emerald-500" />
+                <CardTitle className="text-base sm:text-lg">Ghi chú gần đây</CardTitle>
+              </div>
+              <Button asChild variant="ghost" size="sm" className="gap-1 text-xs">
+                <Link href="/notes">
+                  Mở ghi chú
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="flex-1">
+            {recentNotesWithPreview.length > 0 ? (
+              <div className="space-y-2.5">
+                {recentNotesWithPreview.map(({ session, preview }) => (
+                  <button
+                    key={session.id}
+                    type="button"
+                    onClick={() => setSelectedSessionId(session.id)}
+                    className="w-full text-left rounded-xl border p-3 hover:bg-muted/50 transition-colors space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-primary truncate">
+                        {session.course.name}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground shrink-0">
+                        {formatShortDate(session.date)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground line-clamp-2">{preview}</p>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="h-full min-h-[140px] flex flex-col items-center justify-center rounded-xl border border-dashed p-5 text-center space-y-1.5">
+                <StickyNote className="w-7 h-7 text-muted-foreground/60 mx-auto" />
+                <p className="text-sm font-medium">Chưa có ghi chú nào</p>
+                <p className="text-xs text-muted-foreground">
+                  Ghi chú buổi học sẽ hiển thị tại đây để bạn ôn tập nhanh.
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
       {/* Session Detail Panel */}
