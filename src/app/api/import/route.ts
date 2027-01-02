@@ -20,6 +20,7 @@ import {
   parseImportedDate,
   parseImportedDay,
   parseImportedTime,
+  parseWeekType,
 } from '@/lib/schedule-import';
 
 interface RawRow {
@@ -281,7 +282,7 @@ export async function POST(req: NextRequest) {
               `Dòng ${displayRow} (${name}): Khoảng ngày học vượt ngoài ngày kết thúc học kỳ.`
             );
           }
-          const weekType = ['all', 'even', 'odd'].includes(weekTypeRaw) ? weekTypeRaw : 'all';
+          const weekType = parseWeekType(weekTypeRaw);
           const startDateKey = toVnDateString(startDate);
           const endDateKey = toVnDateString(endDate);
 

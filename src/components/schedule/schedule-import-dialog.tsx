@@ -49,8 +49,10 @@ import {
   parseImportedDate,
   parseImportedDay,
   parseImportedTime,
+  parseWeekType,
+  type ScheduleWeekType,
 } from '@/lib/schedule-import';
-import { postOcrImageRequest } from '@/lib/ocr-client';
+import { optimizeOcrImageFile, postOcrImageRequest } from '@/lib/ocr-client';
 
 export interface ClassPeriod {
   start: string;
@@ -76,6 +78,7 @@ export interface RecognizedImageRow {
   endDate: string;
   firstWeek: number;
   lastWeek: number;
+  weekType: ScheduleWeekType;
   startTime: string;
   endTime: string;
   needsSchedule?: boolean;
@@ -335,8 +338,13 @@ export function ScheduleImportDialog({
       setShowImagePreview(true);
 
       try {
+        const optimizedFiles = await Promise.all(
+          files.map((file) => optimizeOcrImageFile(file))
+        );
+        if (requestId !== ocrRequestIdRef.current || controller.signal.aborted) return;
+
         const formData = new FormData();
-        for (const file of files) {
+        for (const file of optimizedFiles) {
           formData.append('files', file);
         }
         formData.append('mode', 'schedule');
@@ -404,6 +412,7 @@ export function ScheduleImportDialog({
               endDate,
               firstWeek,
               lastWeek,
+              weekType: parseWeekType(withPeriod.weekType),
               confirmed: false,
             };
             return normalized;
@@ -503,6 +512,9 @@ export function ScheduleImportDialog({
         }
         if (key === 'credits') {
           return { ...row, credits: Number(value) || 0, confirmed: false };
+        }
+        if (key === 'weekType') {
+          return { ...row, weekType: parseWeekType(value), confirmed: false };
         }
         if (key === 'firstWeek' || key === 'lastWeek') {
           const parsedWeek = Math.max(0, Math.min(53, Math.trunc(Number(value) || 0)));
@@ -606,6 +618,7 @@ export function ScheduleImportDialog({
           endDate: row.endDate,
           firstWeek: row.firstWeek || 1,
           lastWeek: row.lastWeek || 0,
+          weekType: row.weekType || 'all',
         })),
       };
       const res = await fetch('/api/import', {
@@ -856,11 +869,11 @@ export function ScheduleImportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          'max-h-[94vh] overflow-y-auto transition-[max-width] duration-200',
+          'max-h-[94vh] overflow-y-auto w-[calc(100vw-1.5rem)]',
           imageRows.length > 0
-            ? 'w-[96vw] max-w-[1440px]'
+            ? 'max-w-[1440px]'
             : importModalTab === 'excel' && spreadsheetPreview.length > 0
-              ? 'w-[95vw] max-w-4xl'
+              ? 'max-w-4xl'
               : 'max-w-xl'
         )}
       >
@@ -880,15 +893,15 @@ export function ScheduleImportDialog({
           className="space-y-4"
         >
           <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="ocr" className="gap-1.5 text-xs sm:text-sm">
+            <TabsTrigger value="ocr" className="gap-1.5 text-xs sm:text-sm transition-colors duration-75">
               <ImageIcon className="h-3.5 w-3.5 shrink-0" />
               <span>Ảnh TKB (OCR)</span>
             </TabsTrigger>
-            <TabsTrigger value="excel" className="gap-1.5 text-xs sm:text-sm">
+            <TabsTrigger value="excel" className="gap-1.5 text-xs sm:text-sm transition-colors duration-75">
               <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
               <span>Excel / CSV</span>
             </TabsTrigger>
-            <TabsTrigger value="manual" className="gap-1.5 text-xs sm:text-sm">
+            <TabsTrigger value="manual" className="gap-1.5 text-xs sm:text-sm transition-colors duration-75">
               <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
               <span>Thêm buổi học</span>
             </TabsTrigger>
@@ -1007,16 +1020,19 @@ export function ScheduleImportDialog({
                           )}
                         </div>
                         {imageBusy && (
-                          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-background/85 backdrop-blur-[2px]">
+                          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 rounded-lg bg-background/85 px-4 text-center backdrop-blur-[2px]">
                             <Loader2 className="h-7 w-7 animate-spin text-primary" />
                             <p className="text-xs font-medium text-primary">
                               Đang phân tích &amp; gộp {selectedImages.length} ảnh bằng AI OCR...
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              Quá trình nhận diện thường mất khoảng 10–30 giây tùy độ phức tạp của ảnh.
                             </p>
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
-                              className="h-7 text-xs mt-0.5"
+                              className="h-7 text-xs mt-1"
                               onClick={handleCancelOcr}
                             >
                               Hủy quét
@@ -1252,6 +1268,7 @@ export function ScheduleImportDialog({
                               endDate: '',
                               firstWeek: 0,
                               lastWeek: 0,
+                              weekType: 'all',
                               startTime: classPeriods[1]?.start ?? '07:00',
                               endTime: classPeriods[1]?.end ?? '09:25',
                               needsSchedule: false,
@@ -1478,7 +1495,7 @@ export function ScheduleImportDialog({
                             </div>
                           </div>
 
-                          {/* Row 3: Tuần học & Ngày bắt đầu / kết thúc (đồng bộ 2 chiều) */}
+                          {/* Row 3: Tuần học, Loại tuần & Ngày bắt đầu / kết thúc (đồng bộ 2 chiều) */}
                           <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 pt-1 border-t border-dashed border-border/60">
                             <div className="sm:col-span-2 space-y-1">
                               <label className="text-[11px] font-medium text-muted-foreground">
@@ -1512,7 +1529,26 @@ export function ScheduleImportDialog({
                               />
                             </div>
 
-                            <div className="sm:col-span-4 space-y-1">
+                            <div className="col-span-2 sm:col-span-2 space-y-1">
+                              <label className="text-[11px] font-medium text-muted-foreground">
+                                Loại tuần
+                              </label>
+                              <select
+                                aria-label="Loại tuần"
+                                value={row.weekType || 'all'}
+                                onChange={(e) => updateImageRow(index, 'weekType', e.target.value)}
+                                className={cn(
+                                  'h-9 w-full rounded-lg border bg-background px-2.5 text-xs font-medium',
+                                  row.weekType && row.weekType !== 'all' && 'border-primary/50 text-primary'
+                                )}
+                              >
+                                <option value="all">Tất cả</option>
+                                <option value="even">Tuần chẵn</option>
+                                <option value="odd">Tuần lẻ</option>
+                              </select>
+                            </div>
+
+                            <div className="sm:col-span-3 space-y-1">
                               <label className="text-[11px] font-medium text-muted-foreground">
                                 Ngày bắt đầu (dd/mm/yyyy)
                               </label>
@@ -1523,7 +1559,7 @@ export function ScheduleImportDialog({
                               />
                             </div>
 
-                            <div className="sm:col-span-4 space-y-1">
+                            <div className="sm:col-span-3 space-y-1">
                               <label className="text-[11px] font-medium text-muted-foreground">
                                 Ngày kết thúc (dd/mm/yyyy)
                               </label>

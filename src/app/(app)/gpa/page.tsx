@@ -737,18 +737,19 @@ export default function GpaPage() {
                             return (
                               <>
                                 <Input
-                                  type="number"
+                                  type="text"
                                   inputMode="decimal"
-                                  step={0.01}
+                                  autoComplete="off"
                                   placeholder="VD: 3.45"
                                   title={summaryGpaInvalid ? 'GPA hệ 4 phải từ 0 đến 4' : undefined}
+                                  error={summaryGpaInvalid}
                                   aria-invalid={summaryGpaInvalid}
                                   aria-describedby={summaryGpaInvalid ? errId : undefined}
                                   className={cn(
                                     summaryGpaInvalid &&
-                                      'border-destructive focus-visible:ring-destructive/30'
+                                      'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/30'
                                   )}
-                                  value={sem.summaryGPA}
+                                  value={sem.summaryGPA ?? ''}
                                   onChange={(e) =>
                                     handleUpdateSemester(semIndex, 'summaryGPA', e.target.value)
                                   }
@@ -784,7 +785,7 @@ export default function GpaPage() {
                               <tr className="border-b border-border/70 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                                 <th className="pb-2.5 pr-3">Môn học</th>
                                 <th className="w-24 pb-2.5 pr-3">Số TC</th>
-                                <th className="w-28 pb-2.5 pr-3">Điểm hệ 10</th>
+                                <th className="w-36 pb-2.5 pr-3">Điểm hệ 10</th>
                                 <th className="w-32 pb-2.5 pr-3">Hệ 4 / Chữ</th>
                                 <th className="w-44 pb-2.5 text-right">Hành động</th>
                               </tr>
@@ -840,14 +841,15 @@ export default function GpaPage() {
                                       </td>
                                       <td className="py-2.5 pr-3 align-top">
                                         <Input
-                                          type="number"
+                                          type="text"
                                           inputMode="decimal"
-                                          step={0.1}
+                                          autoComplete="off"
                                           placeholder="0.0 - 10"
                                           title={grade10Invalid ? 'Điểm phải từ 0 đến 10' : undefined}
+                                          error={grade10Invalid}
                                           aria-invalid={grade10Invalid}
                                           aria-describedby={grade10Invalid ? grade10ErrId : undefined}
-                                          value={sub.grade10}
+                                          value={sub.grade10 ?? ''}
                                           onChange={(e) =>
                                             handleUpdateSubject(
                                               semIndex,
@@ -859,7 +861,7 @@ export default function GpaPage() {
                                           className={cn(
                                             'h-9',
                                             grade10Invalid &&
-                                              'border-destructive focus-visible:ring-destructive/30'
+                                              'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/30'
                                           )}
                                           aria-label="Điểm hệ 10"
                                         />
@@ -940,11 +942,12 @@ export default function GpaPage() {
                                         </td>
                                         <td className="py-2 pr-3 align-top">
                                           <Input
-                                            type="number"
+                                            type="text"
                                             inputMode="decimal"
-                                            step={0.1}
+                                            autoComplete="off"
                                             placeholder="Điểm mới"
                                             title={impInvalid ? 'Điểm phải từ 0 đến 10' : undefined}
+                                            error={impInvalid}
                                             aria-invalid={impInvalid}
                                             aria-describedby={impInvalid ? impErrId : undefined}
                                             value={sub.improvedGrade10 ?? ''}
@@ -959,7 +962,7 @@ export default function GpaPage() {
                                             className={cn(
                                               'h-8 border-amber-500/40',
                                               impInvalid &&
-                                                'border-destructive focus-visible:ring-destructive/30'
+                                                'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/30'
                                             )}
                                             aria-label="Điểm cải thiện hệ 10"
                                           />

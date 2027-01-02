@@ -39,6 +39,69 @@ export function parseImportedDate(value: unknown): string | null {
   return parseDateToIso(value);
 }
 
+export type ScheduleWeekType = 'all' | 'even' | 'odd';
+
+/**
+ * Normalize schedule week recurrence ("all" | "even" | "odd") from OCR text,
+ * CSV cells, or API inputs (supports English/Vietnamese labels and explicit
+ * alternating week lists like "2,4,6,8" or "1,3,5,7", while keeping hyphen
+ * ranges like "2-8" as "all").
+ */
+export function parseWeekType(value: unknown): ScheduleWeekType {
+  const raw = String(value ?? '').trim();
+  if (!raw) return 'all';
+
+  const normalized = raw
+    .replace(/[đĐ]/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (
+    normalized === 'even' ||
+    normalized === 'chan' ||
+    normalized === 'tuan chan' ||
+    /\b(?:even|chan)\b/.test(normalized)
+  ) {
+    return 'even';
+  }
+
+  if (
+    normalized === 'odd' ||
+    normalized === 'le' ||
+    normalized === 'tuan le' ||
+    /\b(?:odd|le)\b/.test(normalized)
+  ) {
+    return 'odd';
+  }
+
+  if (
+    normalized === 'all' ||
+    normalized === 'tat ca' ||
+    normalized === 'hang tuan'
+  ) {
+    return 'all';
+  }
+
+  // Infer parity from explicit comma/semicolon-separated week lists (e.g. "2,4,6,8" or "Tuần 1,3,5,7")
+  // Never infer from hyphenated ranges like "2-8" (those mean consecutive weeks).
+  const stripped = normalized.replace(/^(?:tuan|week|w)\s*/i, '').trim();
+  if (!/[-–—]/.test(stripped) && /^\d+(?:\s*[,;]\s*\d+)+$/.test(stripped)) {
+    const nums = stripped
+      .split(/[,;]/)
+      .map((part) => Number(part.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 53);
+    if (nums.length >= 2) {
+      if (nums.every((n) => n % 2 === 0)) return 'even';
+      if (nums.every((n) => n % 2 === 1)) return 'odd';
+    }
+  }
+
+  return 'all';
+}
+
 /** Normalize 24-hour clock times (e.g. 7:00 -> 07:00), rejecting invalid hours/minutes. */
 export function parseImportedTime(value: unknown): string | null {
   return normalizeTime24(value);
@@ -212,6 +275,7 @@ export interface MergeableOcrRow {
   endDate: string;
   firstWeek: number;
   lastWeek: number;
+  weekType?: ScheduleWeekType;
   startTime: string;
   endTime: string;
   needsSchedule?: boolean;
@@ -256,6 +320,13 @@ function enrichTargetRow(target: MergeableOcrRow, source: MergeableOcrRow): Merg
         ? source.ca
         : detectShiftFromTime(startTime, endTime);
 
+  const weekType: ScheduleWeekType =
+    target.weekType && target.weekType !== 'all'
+      ? target.weekType
+      : source.weekType && source.weekType !== 'all'
+        ? source.weekType
+        : 'all';
+
   return {
     ...target,
     name: target.name || source.name,
@@ -266,6 +337,7 @@ function enrichTargetRow(target: MergeableOcrRow, source: MergeableOcrRow): Merg
     endDate,
     firstWeek,
     lastWeek,
+    weekType,
     startTime,
     endTime,
     ca,

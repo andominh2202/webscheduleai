@@ -15,6 +15,131 @@ export interface OcrClientFailure {
 export type OcrClientResult = OcrClientSuccess | OcrClientFailure;
 
 export const DEFAULT_OCR_CLIENT_TIMEOUT_MS = 65_000;
+const OCR_IMAGE_MAX_EDGE = 1600;
+const OCR_IMAGE_COMPRESS_THRESHOLD_BYTES = 450 * 1024;
+const OCR_IMAGE_JPEG_QUALITY = 0.85;
+
+function loadImageElement(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Không thể giải mã ảnh để tối ưu kích thước'));
+    };
+    img.src = url;
+  });
+}
+
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality: number
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), mimeType, quality);
+  });
+}
+
+/**
+ * Client-side zero-dependency image optimization via HTML5 Canvas before OCR upload:
+ * - Leaves crisp small images (max edge <= 1600px and <= 450 KB) untouched.
+ * - Resizes only when the longest edge exceeds 1600px, preserving text legibility.
+ * - Compresses large files to JPEG (0.85) on white background and keeps the smaller result.
+ * - Falls back silently to the original File on any unsupported browser or error.
+ */
+export async function optimizeOcrImageFile(
+  file: File,
+  options?: { maxEdge?: number; compressThresholdBytes?: number; quality?: number }
+): Promise<File> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return file;
+  }
+  if (!file.type.startsWith('image/')) {
+    return file;
+  }
+
+  const maxEdge = options?.maxEdge ?? OCR_IMAGE_MAX_EDGE;
+  const threshold = options?.compressThresholdBytes ?? OCR_IMAGE_COMPRESS_THRESHOLD_BYTES;
+  const quality = options?.quality ?? OCR_IMAGE_JPEG_QUALITY;
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    let srcWidth = 0;
+    let srcHeight = 0;
+    let source: CanvasImageSource;
+
+    if (typeof createImageBitmap === 'function') {
+      bitmap = await createImageBitmap(file);
+      srcWidth = bitmap.width;
+      srcHeight = bitmap.height;
+      source = bitmap;
+    } else {
+      const img = await loadImageElement(file);
+      srcWidth = img.naturalWidth || img.width;
+      srcHeight = img.naturalHeight || img.height;
+      source = img;
+    }
+
+    if (srcWidth <= 0 || srcHeight <= 0) {
+      return file;
+    }
+
+    const longestEdge = Math.max(srcWidth, srcHeight);
+    const needsResize = longestEdge > maxEdge;
+    const isLargeFile = file.size > threshold;
+
+    if (!needsResize && !isLargeFile) {
+      return file;
+    }
+
+    const scale = needsResize ? maxEdge / longestEdge : 1;
+    const targetWidth = Math.max(1, Math.round(srcWidth * scale));
+    const targetHeight = Math.max(1, Math.round(srcHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return file;
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetWidth, targetHeight);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
+
+    const blob = await canvasToBlob(canvas, 'image/jpeg', quality);
+    if (!blob || blob.size === 0) {
+      return file;
+    }
+
+    // Keep the optimized image when resized or strictly smaller than original
+    if (!needsResize && blob.size >= file.size) {
+      return file;
+    }
+    if (needsResize && blob.size >= file.size && file.size <= threshold) {
+      return file;
+    }
+
+    const baseName = (file.name || 'ocr-image').replace(/\.[^.]+$/, '');
+    return new File([blob], `${baseName}.jpg`, {
+      type: 'image/jpeg',
+      lastModified: file.lastModified,
+    });
+  } catch {
+    return file;
+  } finally {
+    bitmap?.close();
+  }
+}
 
 export function parseOcrHttpResponse(
   status: number,

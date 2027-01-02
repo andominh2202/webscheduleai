@@ -81,8 +81,27 @@ export interface GpaMetrics {
 
 export type ImprovementActionType = 'retake' | 'improve' | null;
 
+const STRICT_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+
 /**
- * Returns true when a user-entered 10-point score is non-empty AND outside [0, 10] (or NaN).
+ * Parse a decimal score string strictly, supporting both "." and Vietnamese ","
+ * decimal separators while rejecting garbage suffixes like "8abc" or "-".
+ */
+export function parseFlexibleDecimal(
+  value: string | number | null | undefined
+): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  const normalized = value.trim().replace(/,/g, '.');
+  if (!normalized || !STRICT_DECIMAL_RE.test(normalized)) return null;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Returns true when a user-entered 10-point score is non-empty AND outside [0, 10] (or non-numeric).
  * Empty inputs return false because ungraded subjects are allowed.
  */
 export function isGrade10OutOfRange(
@@ -90,20 +109,20 @@ export function isGrade10OutOfRange(
 ): boolean {
   if (score10 === null || score10 === undefined) return false;
   if (typeof score10 === 'string' && score10.trim() === '') return false;
-  const parsed = typeof score10 === 'number' ? score10 : parseFloat(score10);
-  return Number.isNaN(parsed) || !Number.isFinite(parsed) || parsed < 0 || parsed > 10;
+  const parsed = parseFlexibleDecimal(score10);
+  return parsed === null || parsed < 0 || parsed > 10;
 }
 
 /**
- * Returns true when a user-entered 4-point summary GPA is non-empty AND outside [0, 4] (or NaN).
+ * Returns true when a user-entered 4-point summary GPA is non-empty AND outside [0, 4] (or non-numeric).
  */
 export function isGpa4OutOfRange(
   gpa4: string | number | null | undefined
 ): boolean {
   if (gpa4 === null || gpa4 === undefined) return false;
   if (typeof gpa4 === 'string' && gpa4.trim() === '') return false;
-  const parsed = typeof gpa4 === 'number' ? gpa4 : parseFloat(gpa4);
-  return Number.isNaN(parsed) || !Number.isFinite(parsed) || parsed < 0 || parsed > 4;
+  const parsed = parseFlexibleDecimal(gpa4);
+  return parsed === null || parsed < 0 || parsed > 4;
 }
 
 /**
@@ -113,11 +132,8 @@ export function isGpa4OutOfRange(
 export function getGradeInfo(
   score10: string | number | null | undefined
 ): GradeScaleEntry | null {
-  if (score10 === null || score10 === undefined) return null;
-  if (typeof score10 === 'string' && score10.trim() === '') return null;
-
-  const parsed = typeof score10 === 'number' ? score10 : parseFloat(score10);
-  if (Number.isNaN(parsed) || !Number.isFinite(parsed) || parsed < 0 || parsed > 10) {
+  const parsed = parseFlexibleDecimal(score10);
+  if (parsed === null || parsed < 0 || parsed > 10) {
     return null;
   }
 
@@ -161,10 +177,8 @@ function parsePositiveNumber(value: string | number | null | undefined): number 
 }
 
 function parseNonNegativeNumber(value: string | number | null | undefined): number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'string' && value.trim() === '') return null;
-  const num = typeof value === 'number' ? value : parseFloat(value);
-  return Number.isFinite(num) && num >= 0 ? num : null;
+  const num = parseFlexibleDecimal(value);
+  return num !== null && num >= 0 ? num : null;
 }
 
 function hasGradeValue(value: string | number | null | undefined): boolean {

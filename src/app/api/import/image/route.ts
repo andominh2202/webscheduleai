@@ -12,6 +12,7 @@ import {
   getWeekOfYearFromIsoDate,
   mergeOcrScheduleRows,
   parseOcrDay,
+  parseWeekType,
 } from '@/lib/schedule-import';
 import {
   parseExamOcrRows,
@@ -42,7 +43,8 @@ const SCHEDULE_PROMPT = `Đọc ảnh bảng thời khóa biểu hoặc bảng d
 - endDate: chép nguyên văn DD/MM/YYYY từ cột Đến ngày / Ngày kết thúc (nếu không có thì để "")
 - firstWeek: số tuần bắt đầu (mặc định 1)
 - lastWeek: số tuần kết thúc (mặc định 0)
-Hỗ trợ cả bảng đầy đủ có chuỗi như "Thứ 3,ca 1,tuần 1-19,D6.205" lẫn bảng danh sách đăng ký học phần chỉ có Mã lớp, Tên lớp, Ngày bắt đầu, Ngày kết thúc (không có Thứ/Ca/Phòng). Tuyệt đối không đảo ngày và tháng, không chuyển ngày sang định dạng Mỹ (ví dụ 04/01/2027 là ngày 4 tháng 1 năm 2027). Chỉ lấy dòng môn học, bỏ hàng tiêu đề và hàng hủy.`;
+- weekType: "all" (học tất cả các tuần, mặc định), "even" (chỉ học tuần chẵn, VD: "Chẵn", "Tuần chẵn", "2,4,6,8"), hoặc "odd" (chỉ học tuần lẻ, VD: "Lẻ", "Tuần lẻ", "1,3,5,7")
+Hỗ trợ cả bảng đầy đủ có chuỗi như "Thứ 3,ca 1,tuần 1-19,D6.205" hoặc "tuần 2,4,6,8 (Chẵn)" lẫn bảng danh sách đăng ký học phần chỉ có Mã lớp, Tên lớp, Ngày bắt đầu, Ngày kết thúc (không có Thứ/Ca/Phòng). Tuyệt đối không đảo ngày và tháng, không chuyển ngày sang định dạng Mỹ (ví dụ 04/01/2027 là ngày 4 tháng 1 năm 2027). Chỉ lấy dòng môn học, bỏ hàng tiêu đề và hàng hủy.`;
 
 const EXAM_PROMPT = VIETNAMESE_EXAM_OCR_PROMPT;
 
@@ -178,6 +180,9 @@ export async function POST(req: NextRequest) {
         const rawLastWeek = Number(item.lastWeek) || 0;
         const firstWeek = startWeekFromDate > 0 ? startWeekFromDate : rawFirstWeek;
         const lastWeek = endWeekFromDate > 0 ? endWeekFromDate : rawLastWeek;
+        const weekType = parseWeekType(
+          item.weekType ?? item.loaiTuan ?? item.weekText ?? item.weeks ?? item.tuanHoc
+        );
 
         return {
           name,
@@ -192,6 +197,7 @@ export async function POST(req: NextRequest) {
           endDate,
           firstWeek,
           lastWeek,
+          weekType,
           startTime,
           endTime,
           needsSchedule: dayOfWeek < 0 || (!ca && (!startTime || !endTime)),

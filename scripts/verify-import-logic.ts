@@ -11,6 +11,7 @@ import {
   parseImportedDay,
   parseImportedTime,
   parseOcrDay,
+  parseWeekType,
 } from '../src/lib/schedule-import';
 
 const cases: Array<[string, unknown, unknown]> = [
@@ -59,6 +60,17 @@ const cases: Array<[string, unknown, unknown]> = [
   ['weekOfYear: 2026-12-31 is W53', getWeekOfYearFromIsoDate('2026-12-31'), 53],
   ['dateRangeFromWeek: W49-W50 2026', JSON.stringify(getDateRangeFromWeekRange(49, 50, 2026)), JSON.stringify({ startDate: '2026-11-30', endDate: '2026-12-13' })],
   ['dateRangeFromWeek: cross-year W52-W2', JSON.stringify(getDateRangeFromWeekRange(52, 2, 2026)), JSON.stringify({ startDate: '2026-12-21', endDate: '2027-01-17' })],
+  ['weekType: even lowercase', parseWeekType('even'), 'even'],
+  ['weekType: EVEN uppercase', parseWeekType('EVEN'), 'even'],
+  ['weekType: Vietnamese Tuần chẵn', parseWeekType('Tuần chẵn'), 'even'],
+  ['weekType: explicit list with label 2,4,6,8 (Chẵn)', parseWeekType('2,4,6,8 (Chẵn)'), 'even'],
+  ['weekType: explicit even list 2,4,6,8', parseWeekType('2,4,6,8'), 'even'],
+  ['weekType: explicit odd list 1,3,5,7', parseWeekType('1,3,5,7'), 'odd'],
+  ['weekType: Vietnamese Tuần lẻ', parseWeekType('Tuần lẻ'), 'odd'],
+  ['weekType: ODD uppercase', parseWeekType('ODD'), 'odd'],
+  ['weekType: hyphen range 2-8 stays all', parseWeekType('2-8'), 'all'],
+  ['weekType: Tất cả stays all', parseWeekType('Tất cả'), 'all'],
+  ['weekType: empty stays all', parseWeekType(''), 'all'],
 ];
 
 for (const [name, actual, expected] of cases) {
@@ -106,6 +118,7 @@ const merged = mergeOcrScheduleRows([
     endDate: '2026-12-06',
     firstWeek: 34,
     lastWeek: 49,
+    weekType: 'even',
     startTime: '',
     endTime: '',
   },
@@ -113,7 +126,9 @@ const merged = mergeOcrScheduleRows([
 assert.equal(merged.length, 2, 'mergeOcrScheduleRows drops matched date-only row');
 assert.equal(merged[0].startDate, '2026-08-17', 'mergeOcrScheduleRows enriches primary slot startDate');
 assert.equal(merged[0].lastWeek, 49, 'mergeOcrScheduleRows enriches primary slot lastWeek');
+assert.equal(merged[0].weekType, 'even', 'mergeOcrScheduleRows enriches primary slot weekType');
 assert.equal(merged[1].startDate, '2026-08-17', 'mergeOcrScheduleRows enriches lab slot (.BT1) startDate');
+assert.equal(merged[1].weekType, 'even', 'mergeOcrScheduleRows enriches lab slot (.BT1) weekType');
 assert.equal(merged[1].credits, 3, 'mergeOcrScheduleRows enriches credits');
 
-console.log(`PASS ${cases.length + 5} timetable import tests`);
+console.log(`PASS ${cases.length + 7} timetable import tests`);
