@@ -3,7 +3,7 @@ import ical from 'ical-generator';
 import { prisma } from '@/lib/prisma';
 import { checkRateLimit, getClientIp, rateLimitResponse } from '@/lib/rate-limit';
 import { toVnDateString, VN_TIMEZONE } from '@/lib/timezone';
-import { parseGradingBreakdown } from '@/lib/utils';
+import { formatRoomLabel, parseGradingBreakdown } from '@/lib/utils';
 
 type RouteContext = { params: Promise<{ token: string }> };
 
@@ -76,7 +76,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         start,
         end,
         summary: `${s.course.name}${s.room ? ` (${s.room})` : ''}`,
-        location: [s.room ? `Phòng ${s.room}` : null, s.location].filter(Boolean).join(' - ') || undefined,
+        location: [formatRoomLabel(s.room, 'long'), s.location].filter(Boolean).join(' - ') || undefined,
         description: descParts.join('\n') || undefined,
       });
     }
@@ -93,7 +93,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         start,
         end,
         summary: `[THI] ${e.title} - ${e.course.name}`,
-        location: [e.room ? `Phòng ${e.room}` : null, e.location].filter(Boolean).join(' - ') || undefined,
+        location: [formatRoomLabel(e.room, 'long'), e.location].filter(Boolean).join(' - ') || undefined,
         description: e.notes || undefined,
       });
     }

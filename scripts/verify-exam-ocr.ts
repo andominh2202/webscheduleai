@@ -7,6 +7,12 @@ import {
   parseExamTimeRange,
   type ExamCourseCandidate,
 } from '../src/lib/exam-ocr';
+import {
+  DEFAULT_FREE_VISION_MODELS,
+  getOcrCandidateModels,
+  isAllowedFreeOcrModel,
+} from '../src/lib/openrouter-ocr';
+import { formatExamRoom, formatRoomLabel } from '../src/lib/utils';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -22,6 +28,46 @@ test('extractJsonArrayFromLlm handles markdown fences and leading prose', () => 
   const arr = extractJsonArrayFromLlm(sample);
   assert.ok(arr && arr.length === 1);
   assert.equal((arr[0] as Record<string, string>).tenMon, 'Mạng máy tính');
+});
+
+test('extractJsonArrayFromLlm strips <think> blocks and ignores trailing brackets', () => {
+  const withThink = `<think>Kiểm tra [Thứ 2, Ca 1] trước khi xuất JSON</think>\n[{"name":"Mạng máy tính","dayText":"Thứ 2"}]\nLưu ý: [đã lọc hàng tiêu đề]`;
+  const arr = extractJsonArrayFromLlm(withThink);
+  assert.ok(arr && arr.length === 1);
+  assert.equal((arr[0] as Record<string, string>).name, 'Mạng máy tính');
+});
+
+test('getOcrCandidateModels includes particle-1:free & openrouter/free and blocks paid models', () => {
+  assert.equal(isAllowedFreeOcrModel('particle-ai/particle-1:free'), true);
+  assert.equal(isAllowedFreeOcrModel('openrouter/free'), true);
+  assert.equal(isAllowedFreeOcrModel('openai/gpt-4o'), false);
+
+  const def = getOcrCandidateModels('', '');
+  assert.equal(def.configError, undefined);
+  assert.ok(def.models.includes('particle-ai/particle-1:free'));
+  assert.ok(def.models.includes('openrouter/free'));
+  assert.equal(def.models[0], DEFAULT_FREE_VISION_MODELS[0]);
+
+  const routerPrimary = getOcrCandidateModels('openrouter/free', '');
+  assert.equal(routerPrimary.configError, undefined);
+  assert.equal(routerPrimary.models[0], 'openrouter/free');
+
+  const paidRejected = getOcrCandidateModels('openai/gpt-4o-mini', '');
+  assert.ok(paidRejected.configError);
+  assert.equal(paidRejected.models.length, 0);
+});
+
+test('formatRoomLabel & formatExamRoom avoid doubling P./Phòng prefixes', () => {
+  assert.equal(formatExamRoom('Hội trường A2'), 'Hội trường A2');
+  assert.equal(formatRoomLabel('Hội trường A2', 'long'), 'Hội trường A2');
+  assert.equal(formatExamRoom('Giảng đường C1'), 'Giảng đường C1');
+  assert.equal(formatExamRoom('Lab 302'), 'Lab 302');
+  assert.equal(formatExamRoom('P.405'), 'P.405');
+  assert.equal(formatExamRoom('Phòng B201'), 'Phòng B201');
+  assert.equal(formatExamRoom('A2.301'), 'P.A2.301');
+  assert.equal(formatRoomLabel('A2.301', 'long'), 'Phòng A2.301');
+  assert.equal(formatExamRoom('   '), null);
+  assert.equal(formatExamRoom(null), null);
 });
 
 test('parseExamTimeRange handles 7h30-9h00, 07:30–09:00, and Ca 2 (09:35 - 12:00)', () => {

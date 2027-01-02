@@ -211,8 +211,49 @@ export function detectSuspiciousCourseName(
   return null;
 }
 
+function findBalancedJsonArray(text: string): unknown[] | null {
+  for (let start = text.indexOf('['); start !== -1; start = text.indexOf('[', start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i += 1) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '[') {
+        depth += 1;
+      } else if (ch === ']') {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            const candidate = JSON.parse(text.slice(start, i + 1));
+            if (Array.isArray(candidate)) return candidate;
+          } catch {
+            // Try next '[' occurrence
+          }
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function extractJsonArrayFromLlm(rawText: string): unknown[] | null {
-  const cleaned = rawText
+  const withoutThink = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '');
+  const cleaned = withoutThink
     .trim()
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/, '')
@@ -239,6 +280,9 @@ export function extractJsonArrayFromLlm(rawText: string): unknown[] | null {
   } catch {
     // Fall through to bracket extraction
   }
+
+  const balanced = findBalancedJsonArray(cleaned);
+  if (balanced) return balanced;
 
   const start = cleaned.indexOf('[');
   const end = cleaned.lastIndexOf(']');

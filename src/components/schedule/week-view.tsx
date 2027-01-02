@@ -39,7 +39,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { cn, formatShortDate, SESSION_STATUS_LABELS } from '@/lib/utils';
+import { cn, formatRoomLabel, formatShortDate, SESSION_STATUS_LABELS } from '@/lib/utils';
 import {
   DEFAULT_SHIFT_PERIODS,
   detectShiftFromTime,
@@ -802,7 +802,7 @@ export function WeekView({
           >
             <MapPin className="w-2.5 h-2.5 shrink-0 opacity-80" />
             <span className="truncate">
-              {props.room ? `P.${props.room}` : props.location}
+              {formatRoomLabel(props.room) || props.location}
             </span>
           </div>
         )}
@@ -1300,9 +1300,9 @@ export function WeekView({
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2 mt-1 text-xs opacity-90">
                             <span>
-                              {session.room
-                                ? `Phòng ${session.room}`
-                                : session.location || formatShortDate(session.date)}
+                              {formatRoomLabel(session.room, 'long') ||
+                                session.location ||
+                                formatShortDate(session.date)}
                             </span>
                             <span className="text-[11px] font-medium">
                               {session.type === 'makeup'

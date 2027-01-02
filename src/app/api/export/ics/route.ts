@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { getActiveSemester, requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { toVnDateString, VN_TIMEZONE } from '@/lib/timezone';
+import { formatRoomLabel } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
   try {
@@ -59,7 +60,7 @@ export async function GET(req: NextRequest) {
         start,
         end,
         summary: `${s.course.name} (${s.course.courseCode})`,
-        location: [s.room ? `Phòng ${s.room}` : null, s.location].filter(Boolean).join(' - ') || undefined,
+        location: [formatRoomLabel(s.room, 'long'), s.location].filter(Boolean).join(' - ') || undefined,
         description: [
           s.course.instructor ? `Giảng viên: ${s.course.instructor}` : null,
           s.type === 'makeup' ? 'Buổi học bù' : null,
@@ -81,7 +82,7 @@ export async function GET(req: NextRequest) {
         start,
         end,
         summary: `[THI] ${e.title} - ${e.course.name}`,
-        location: [e.room ? `Phòng ${e.room}` : null, e.location].filter(Boolean).join(' - ') || undefined,
+        location: [formatRoomLabel(e.room, 'long'), e.location].filter(Boolean).join(' - ') || undefined,
         description: e.notes || undefined,
       });
     }

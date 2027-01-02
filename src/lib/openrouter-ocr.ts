@@ -1,10 +1,18 @@
 import { extractJsonArrayFromLlm } from '@/lib/exam-ocr';
 
+export const DEFAULT_OCR_MAX_TOKENS = 6000;
+
 export const DEFAULT_FREE_VISION_MODELS = [
+  'particle-ai/particle-1:free',
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
+  'openrouter/free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
 ] as const;
+
+export function isAllowedFreeOcrModel(model: string): boolean {
+  return model === 'openrouter/free' || model.endsWith(':free');
+}
 
 export interface OcrImagePart {
   type: 'image_url';
@@ -30,17 +38,17 @@ export function getOcrCandidateModels(
   envFallbacks = process.env.OPENROUTER_FALLBACK_MODELS
 ): { models: string[]; configError?: string } {
   const primary = envPrimary?.trim() || '';
-  if (primary && !primary.endsWith(':free')) {
+  if (primary && !isAllowedFreeOcrModel(primary)) {
     return {
       models: [],
-      configError: 'Hệ thống OCR hiện chỉ cho phép sử dụng mô hình AI miễn phí (:free).',
+      configError: 'Hệ thống OCR hiện chỉ cho phép sử dụng mô hình AI miễn phí (:free hoặc openrouter/free).',
     };
   }
 
   const parsedFallbacks = (envFallbacks || '')
     .split(',')
     .map((m) => m.trim())
-    .filter((m) => m.length > 0 && m.endsWith(':free'));
+    .filter((m) => m.length > 0 && isAllowedFreeOcrModel(m));
 
   const combined = [
     ...(primary ? [primary] : []),
@@ -64,12 +72,17 @@ function shouldAttachReasoningOff(model: string): boolean {
   return /reasoning|nemotron/i.test(model);
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 interface SingleModelAttemptResult {
   ok: boolean;
   retryable: boolean;
   status: number;
   error: string;
   parsed?: unknown[];
+  retryAfterMs?: number;
 }
 
 async function callSingleOpenRouterModel(params: {
@@ -128,7 +141,10 @@ async function callSingleOpenRouterModel(params: {
 
     if (!res.ok) {
       const errorBody = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
+        error?: {
+          message?: string;
+          metadata?: { retry_after_seconds?: number; raw?: string };
+        };
       } | null;
       const reason = (errorBody?.error?.message || '').slice(0, 300);
       console.error('[OpenRouter OCR] upstream failure', {
@@ -167,10 +183,19 @@ async function callSingleOpenRouterModel(params: {
       }
 
       if (res.status === 429) {
+        const metaRetry = Number(errorBody?.error?.metadata?.retry_after_seconds);
+        const headerRetry = Number(res.headers.get('retry-after'));
+        const retrySec =
+          Number.isFinite(metaRetry) && metaRetry > 0
+            ? metaRetry
+            : Number.isFinite(headerRetry) && headerRetry > 0
+              ? headerRetry
+              : 1.5;
         return {
           ok: false,
           retryable: true,
           status: 429,
+          retryAfterMs: Math.min(2_500, Math.max(1_200, Math.round(retrySec * 1000))),
           error:
             'Hệ thống AI OCR đang quá tải tạm thời. Vui lòng chờ vài giây rồi nhấn "Thử lại".',
         };
@@ -265,7 +290,7 @@ export async function callOpenRouterVisionOcr(params: {
   apiKey: string;
   prompt: string;
   images: OcrImagePart[];
-  maxTokens: number;
+  maxTokens?: number;
   mode: 'schedule' | 'exam';
   totalTimeoutMs?: number;
 }): Promise<OpenRouterOcrResult> {
@@ -280,6 +305,7 @@ export async function callOpenRouterVisionOcr(params: {
     };
   }
 
+  const maxTokens = params.maxTokens ?? DEFAULT_OCR_MAX_TOKENS;
   const deadline = Date.now() + (params.totalTimeoutMs ?? 52_000);
   let lastFailure: SingleModelAttemptResult = {
     ok: false,
@@ -289,6 +315,8 @@ export async function callOpenRouterVisionOcr(params: {
   };
   let sawRateLimit = false;
   let sawTimeout = false;
+  const rateLimitedModels: string[] = [];
+  let maxRetryAfterMs = 1_500;
 
   for (const model of models) {
     const remainingMs = deadline - Date.now();
@@ -303,7 +331,7 @@ export async function callOpenRouterVisionOcr(params: {
       model,
       prompt: params.prompt,
       images: params.images,
-      maxTokens: params.maxTokens,
+      maxTokens,
       mode: params.mode,
       timeoutMs: attemptTimeoutMs,
       includeReasoningOff: shouldAttachReasoningOff(model),
@@ -314,7 +342,13 @@ export async function callOpenRouterVisionOcr(params: {
     }
 
     lastFailure = attempt;
-    if (attempt.status === 429) sawRateLimit = true;
+    if (attempt.status === 429) {
+      sawRateLimit = true;
+      rateLimitedModels.push(model);
+      if (attempt.retryAfterMs && attempt.retryAfterMs > maxRetryAfterMs) {
+        maxRetryAfterMs = attempt.retryAfterMs;
+      }
+    }
     if (attempt.status === 504) sawTimeout = true;
 
     if (!attempt.retryable) {
@@ -322,12 +356,46 @@ export async function callOpenRouterVisionOcr(params: {
     }
   }
 
-  if (sawRateLimit && lastFailure.status === 429) {
+  // Round 2: brief backoff retry for upstream 429-limited models (shared free pool bursts)
+  if (rateLimitedModels.length > 0 && deadline - Date.now() >= 10_000) {
+    await sleep(Math.min(2_500, Math.max(1_200, maxRetryAfterMs)));
+
+    for (const model of rateLimitedModels) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs < 5_000) {
+        sawTimeout = true;
+        break;
+      }
+
+      const attempt = await callSingleOpenRouterModel({
+        apiKey: params.apiKey,
+        model,
+        prompt: params.prompt,
+        images: params.images,
+        maxTokens,
+        mode: params.mode,
+        timeoutMs: Math.min(20_000, remainingMs),
+        includeReasoningOff: shouldAttachReasoningOff(model),
+      });
+
+      if (attempt.ok && attempt.parsed) {
+        return { ok: true, parsed: attempt.parsed, modelUsed: model };
+      }
+
+      lastFailure = attempt;
+      if (attempt.status === 504) sawTimeout = true;
+      if (!attempt.retryable) {
+        return { ok: false, status: attempt.status, error: attempt.error };
+      }
+    }
+  }
+
+  if (sawRateLimit) {
     return {
       ok: false,
       status: 429,
       error:
-        'Hệ thống AI OCR miễn phí đang quá tải tạm thời. Vui lòng đợi khoảng 1 phút rồi nhấn "Thử lại".',
+        'Hệ thống AI OCR miễn phí đang quá tải tạm thời. Vui lòng đợi khoảng vài giây rồi nhấn "Thử lại".',
     };
   }
 

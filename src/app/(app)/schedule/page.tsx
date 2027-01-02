@@ -48,7 +48,7 @@ import { Badge } from '@/components/ui/badge';
 import { toast } from '@/components/ui/toast';
 import { dedupeRequest, getCached, invalidateCache, setCached } from '@/lib/client-cache';
 import { isValidTime24, isValidTimeRange } from '@/lib/date-time-validation';
-import { cn, SESSION_STATUS_LABELS } from '@/lib/utils';
+import { cn, formatRoomLabel, SESSION_STATUS_LABELS } from '@/lib/utils';
 import type { HolidayRecord } from '@/lib/vn-holidays';
 import { DayViewSkeleton } from '@/components/schedule/day-view';
 import { WeekViewSkeleton, type WeekViewSession } from '@/components/schedule/week-view';
@@ -199,8 +199,9 @@ function exportWeekScheduleToPng(sessions: ScheduleSession[], startDate?: Date) 
     ctx.fillText((s.course?.name || '').slice(0, 20), x + 6, y + 16);
     ctx.font = '11px sans-serif';
     ctx.fillText(`${s.startTime}-${s.endTime}`, x + 6, y + 32);
-    if (s.room && h > 44) {
-      ctx.fillText(`P.${s.room}`, x + 6, y + 46);
+    const roomLabel = formatRoomLabel(s.room);
+    if (roomLabel && h > 44) {
+      ctx.fillText(roomLabel, x + 6, y + 46);
     }
   });
 

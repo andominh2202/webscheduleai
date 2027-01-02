@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { dedupeRequest } from '@/lib/client-cache';
 import { getVnNowHHMM } from '@/lib/timezone';
-import { cn, formatDate, formatShortDate } from '@/lib/utils';
+import { cn, formatDate, formatRoomLabel, formatShortDate } from '@/lib/utils';
 
 interface WidgetData {
   userName: string;
@@ -268,10 +268,10 @@ function WidgetViewContent() {
                             <Clock className="w-3 h-3" />
                             {startNorm} – {endNorm}
                           </span>
-                          {s.room && (
+                          {formatRoomLabel(s.room) && (
                             <span className="inline-flex items-center gap-1">
                               <MapPin className="w-3 h-3" />
-                              P.{s.room}
+                              {formatRoomLabel(s.room)}
                             </span>
                           )}
                         </div>
@@ -312,7 +312,9 @@ function WidgetViewContent() {
                 {formatShortDate(data.nextSession.date)} •{' '}
                 {normalizeClock(data.nextSession.startTime)} –{' '}
                 {normalizeClock(data.nextSession.endTime)}
-                {data.nextSession.room ? ` • P.${data.nextSession.room}` : ''}
+                {formatRoomLabel(data.nextSession.room)
+                  ? ` • ${formatRoomLabel(data.nextSession.room)}`
+                  : ''}
               </p>
             </div>
           )}

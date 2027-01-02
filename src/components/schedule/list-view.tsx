@@ -28,7 +28,7 @@ import {
 } from '@/components/ui/select';
 import { getVnNowHHMM, parseVnDate, toVnDateString } from '@/lib/timezone';
 import { getCoursePalette } from './week-view';
-import { cn, formatShortDate, SESSION_STATUS_LABELS } from '@/lib/utils';
+import { cn, formatRoomLabel, formatShortDate, SESSION_STATUS_LABELS } from '@/lib/utils';
 
 export interface ListViewCourse {
   id: string;
@@ -535,7 +535,7 @@ export function ListView({
                               <span className="inline-flex items-center gap-1 font-medium text-foreground/85">
                                 <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
                                 {[
-                                  session.room ? `Phòng ${session.room}` : null,
+                                  formatRoomLabel(session.room, 'long'),
                                   session.location,
                                 ]
                                   .filter(Boolean)

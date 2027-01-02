@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { toVnDateString, VN_TIMEZONE } from '@/lib/timezone';
+import { formatRoomLabel } from '@/lib/utils';
 
 const EXPIRED_RECONNECT_ERROR =
   'Phiên Google Calendar đã hết hạn. Vui lòng kết nối lại tài khoản Google.';
@@ -159,7 +160,7 @@ export async function POST() {
       const end = `${dateStr}T${s.endTime.padStart(5, '0')}:00+07:00`;
       const payload = JSON.stringify({
         summary: `${s.course.name} (${s.course.courseCode})`,
-        location: [s.room ? `Phòng ${s.room}` : null, s.location]
+        location: [formatRoomLabel(s.room, 'long'), s.location]
           .filter(Boolean)
           .join(' - '),
         start: { dateTime: start, timeZone: VN_TIMEZONE },

@@ -34,7 +34,7 @@ import {
   parseVnDate,
   toVnDateString,
 } from '@/lib/timezone';
-import { cn, formatShortDate, SESSION_STATUS_LABELS } from '@/lib/utils';
+import { cn, formatRoomLabel, formatShortDate, SESSION_STATUS_LABELS } from '@/lib/utils';
 import {
   DEFAULT_SHIFT_PERIODS,
   detectShiftFromTime,
@@ -632,7 +632,7 @@ export function DayView({
                                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground/85">
                                   <MapPin className="w-3.5 h-3.5 text-primary/80 shrink-0" />
                                   <span>
-                                    {[session.room && `Phòng ${session.room}`, session.location]
+                                    {[formatRoomLabel(session.room, 'long'), session.location]
                                       .filter(Boolean)
                                       .join(' • ')}
                                   </span>

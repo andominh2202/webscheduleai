@@ -37,6 +37,7 @@ import {
 import {
   cn,
   formatDate,
+  formatRoomLabel,
   formatShortDate,
   formatGradingRatio,
   parseGradingBreakdown,
@@ -1150,7 +1151,7 @@ const SessionNotesSection = React.memo(function SessionNotesSection({
                 </div>
                 <p className="text-xs text-muted-foreground tabular-nums">
                   {formatDate(sessionDate)} • {startTime} – {endTime}
-                  {room ? ` • P.${room}` : ''}
+                  {formatRoomLabel(room) ? ` • ${formatRoomLabel(room)}` : ''}
                 </p>
               </div>
 
@@ -1728,7 +1729,7 @@ export function SessionDetailPanel({
                 <span className="inline-flex items-center gap-1.5">
                   <MapPin className="h-3.5 w-3.5 shrink-0" />
                   {[
-                    session.room ? `P.${session.room}` : null,
+                    formatRoomLabel(session.room),
                     session.location,
                   ]
                     .filter(Boolean)

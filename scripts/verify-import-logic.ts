@@ -15,7 +15,9 @@ import {
 
 const cases: Array<[string, unknown, unknown]> = [
   ['ocr: Monday', parseOcrDay('Thứ 2'), 1],
+  ['ocr: Monday spelled', parseOcrDay('Thứ Hai'), 1],
   ['ocr: Tuesday', parseOcrDay('Thứ 3'), 2],
+  ['ocr: Thursday spelled', parseOcrDay('Thứ Năm'), 4],
   ['ocr: Saturday', parseOcrDay('Thứ 7'), 6],
   ['ocr: Sunday', parseOcrDay('CN'), 0],
   ['ocr: reject numeric', parseOcrDay('3'), null],

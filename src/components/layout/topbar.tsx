@@ -59,7 +59,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { toast } from '@/components/ui/toast';
-import { cn, formatShortDate } from '@/lib/utils';
+import { cn, formatRoomLabel, formatShortDate } from '@/lib/utils';
 import { formatVnClock, THEME_MODE_STORAGE_KEY } from '@/lib/timezone';
 import { getCached, setCached, invalidateCache } from '@/lib/client-cache';
 import { MobileMenuButton } from './sidebar';
@@ -88,10 +88,10 @@ function VnLiveClock() {
           clock.isNight ? 'text-indigo-400' : 'text-amber-500'
         )}
       />
-      <span className="font-semibold text-foreground sm:hidden">{clock.shortTime}</span>
-      <span className="hidden sm:inline font-semibold text-foreground">{clock.time}</span>
-      <span className="hidden md:inline text-muted-foreground/60">·</span>
-      <span className="hidden md:inline text-muted-foreground">
+      <span className="font-semibold text-foreground xl:hidden">{clock.shortTime}</span>
+      <span className="hidden xl:inline font-semibold text-foreground">{clock.time}</span>
+      <span className="hidden 2xl:inline text-muted-foreground/60">·</span>
+      <span className="hidden 2xl:inline text-muted-foreground">
         {clock.weekday}, {clock.date}
       </span>
     </div>
@@ -452,7 +452,7 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
           title: s.course.name,
           subtitle: [
             `${s.startTime}–${s.endTime}`,
-            s.room ? `P.${s.room}` : null,
+            formatRoomLabel(s.room),
           ]
             .filter(Boolean)
             .join(' • '),
@@ -597,8 +597,8 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
     'U';
 
   return (
-    <header className="h-14 border-b border-border/80 bg-card/90 backdrop-blur-md flex items-center justify-between px-3 sm:px-5 gap-2.5 sticky top-0 z-30">
-      <div className="flex items-center gap-2.5 flex-1 min-w-0">
+    <header className="h-14 border-b border-border/80 bg-card/90 backdrop-blur-md flex items-center justify-between px-3 sm:px-5 gap-2 sticky top-0 z-30">
+      <div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
         <MobileMenuButton onClick={onMobileMenuClick} />
 
         <Link
@@ -611,7 +611,7 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
 
         <nav
           aria-label="Breadcrumb"
-          className="hidden xl:flex items-center gap-1.5 text-sm shrink-0 pr-1"
+          className="hidden 2xl:flex items-center gap-1.5 text-sm shrink-0 pr-1"
         >
           <Link
             href="/dashboard"
@@ -625,7 +625,7 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
           </span>
         </nav>
 
-        <span className="hidden lg:inline xl:hidden font-semibold tracking-tight text-sm text-foreground whitespace-nowrap shrink-0 pr-1">
+        <span className="hidden lg:inline 2xl:hidden font-semibold tracking-tight text-sm text-foreground truncate max-w-[130px] xl:max-w-[160px] shrink-0 pr-0.5">
           {pageTitle}
         </span>
 
@@ -647,7 +647,7 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
           onClick={openCommandPalette}
           aria-label="Mở hộp thoại tìm kiếm nhanh (Ctrl+K)"
           aria-keyshortcuts="Control+K Meta+K"
-          className="hidden sm:flex items-center justify-between gap-2 h-9 flex-1 max-w-[300px] xl:max-w-sm min-w-[140px] rounded-lg border border-input bg-background/70 px-3 text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="hidden sm:flex items-center justify-between gap-2 h-9 flex-1 min-w-0 max-w-[260px] xl:max-w-[320px] rounded-lg border border-input bg-background/70 px-2.5 sm:px-3 text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="flex items-center gap-2 min-w-0">
             <Search className="w-4 h-4 shrink-0" />
@@ -661,13 +661,13 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
         </button>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
         {/* Semester selector */}
         {semesters.length > 0 && (
           <Select value={activeSemester} onValueChange={handleSemesterChange}>
             <SelectTrigger
               aria-label="Chọn học kỳ hiện tại"
-              className="w-[140px] xl:w-[190px] h-9 hidden md:flex rounded-lg bg-background/70 text-xs sm:text-sm"
+              className="w-[140px] xl:w-[180px] h-9 hidden md:flex shrink-0 rounded-lg bg-background/70 text-xs sm:text-sm [&>span]:truncate"
             >
               <SelectValue placeholder="Chọn học kỳ" />
             </SelectTrigger>
@@ -687,9 +687,14 @@ export const Topbar = memo(function Topbar({ onMobileMenuClick }: TopbarProps) {
         {/* Quick add */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button size="sm" className="h-9 gap-1.5 px-3">
-              <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Thêm mới</span>
+            <Button
+              size="sm"
+              aria-label="Thêm mới"
+              title="Thêm mới"
+              className="h-9 gap-1.5 px-2.5 xl:px-3 shrink-0"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span className="hidden xl:inline">Thêm mới</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52 rounded-xl p-1.5">

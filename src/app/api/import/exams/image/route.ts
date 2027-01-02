@@ -7,7 +7,7 @@ import {
   parseExamOcrRows,
   VIETNAMESE_EXAM_OCR_PROMPT,
 } from '@/lib/exam-ocr';
-import { callOpenRouterVisionOcr } from '@/lib/openrouter-ocr';
+import { callOpenRouterVisionOcr, DEFAULT_OCR_MAX_TOKENS } from '@/lib/openrouter-ocr';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
           image_url: { url: `data:${detectedMime};base64,${bytes.toString('base64')}` },
         },
       ],
-      maxTokens: 6000,
+      maxTokens: DEFAULT_OCR_MAX_TOKENS,
       mode: 'exam',
     });
 

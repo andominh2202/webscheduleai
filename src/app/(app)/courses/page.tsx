@@ -23,6 +23,7 @@ import {
   cn,
   detectGradingScheme,
   formatGradingRatio,
+  formatRoomLabel,
   getDayName,
   parseGradingBreakdown,
 } from '@/lib/utils';
@@ -518,9 +519,9 @@ function CoursesPageContent() {
                               {getDayName(sched.dayOfWeek)} • {sched.startTime}–
                               {sched.endTime}
                             </span>
-                            {sched.room && (
+                            {formatRoomLabel(sched.room) && (
                               <span className="text-muted-foreground font-medium truncate">
-                                P.{sched.room}
+                                {formatRoomLabel(sched.room)}
                               </span>
                             )}
                           </div>

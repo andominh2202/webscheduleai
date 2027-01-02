@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-helpers';
 import { handleApiError } from '@/lib/route-error';
 import { addVnDays, getVnDayBounds, toVnDateString } from '@/lib/timezone';
+import { formatExamRoom, formatRoomLabel } from '@/lib/utils';
 
 export interface NotificationItem {
   id: string;
@@ -103,11 +104,13 @@ export async function GET() {
       const urgent = dateKey === todayKey;
       if (urgent) urgentCount += 1;
 
+      const formattedRoom = formatExamRoom(e.room);
+
       items.push({
         id: `exam-${e.id}`,
         kind: 'exam',
         title: `Lịch thi: ${e.title}`,
-        subtitle: `${e.course.name} • ${dateKey.split('-').reverse().join('/')}${e.startTime ? ` (${e.startTime})` : ''}${e.room ? ` • P.${e.room}` : ''}`,
+        subtitle: `${e.course.name} • ${dateKey.split('-').reverse().join('/')}${e.startTime ? ` (${e.startTime})` : ''}${formattedRoom ? ` • ${formattedRoom}` : ''}`,
         href: '/exams',
         time: e.date.toISOString(),
         urgent,
@@ -120,11 +123,13 @@ export async function GET() {
       const isToday = dateKey === todayKey;
       if (isToday) urgentCount += 1;
 
+      const formattedRoom = formatRoomLabel(s.room, 'long');
+
       items.push({
         id: `sess-${s.id}`,
         kind: 'session',
         title: `${isToday ? 'Hôm nay' : 'Ngày mai'}: ${s.course.name}`,
-        subtitle: `${s.startTime} - ${s.endTime}${s.room ? ` • Phòng ${s.room}` : ''}`,
+        subtitle: `${s.startTime} - ${s.endTime}${formattedRoom ? ` • ${formattedRoom}` : ''}`,
         href: '/schedule',
         time: `${dateKey}T${s.startTime}:00+07:00`,
         urgent: isToday,

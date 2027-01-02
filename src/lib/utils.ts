@@ -28,6 +28,29 @@ export function formatShortDate(date: Date | string): string {
   });
 }
 
+const NAMED_ROOM_PREFIX_RE =
+  /^(p\.|phòng\b|hội\s*trường\b|giảng\s*đường\b|lab\b|xưởng\b|sân\b|nhà\b|tòa\b|khu\b|zoom\b|online\b|meet\b)/i;
+
+/**
+ * Format a room or venue name without duplicating prefixes like
+ * "P.Hội trường A2" or "Phòng Hội trường A2".
+ */
+export function formatRoomLabel(
+  room?: string | null,
+  style: 'short' | 'long' = 'short'
+): string | null {
+  const trimmed = room?.trim();
+  if (!trimmed) return null;
+  if (NAMED_ROOM_PREFIX_RE.test(trimmed)) {
+    return trimmed;
+  }
+  return style === 'long' ? `Phòng ${trimmed}` : `P.${trimmed}`;
+}
+
+export function formatExamRoom(room?: string | null): string | null {
+  return formatRoomLabel(room, 'short');
+}
+
 export function getDayName(dayOfWeek: number): string {
   const days = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
   return days[dayOfWeek] || '';

@@ -25,7 +25,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { cn, EXAM_TYPE_LABELS } from '@/lib/utils';
+import { cn, EXAM_TYPE_LABELS, formatExamRoom } from '@/lib/utils';
 import { parseVnDate, toVnDateString } from '@/lib/timezone';
 import { getCached, invalidateCache, setCached } from '@/lib/client-cache';
 import { Button } from '@/components/ui/button';
@@ -85,15 +85,6 @@ function useDebouncedValue<T>(value: T, delay = 200): T {
     return () => clearTimeout(id);
   }, [value, delay]);
   return debounced;
-}
-
-function formatExamRoom(room?: string | null): string | null {
-  const trimmed = room?.trim();
-  if (!trimmed) return null;
-  if (/^(p\.|phòng\b|hội\s*trường\b|giảng\s*đường\b|lab\b)/i.test(trimmed)) {
-    return trimmed;
-  }
-  return `P.${trimmed}`;
 }
 
 function getDaysDiff(dateStr: string): number {

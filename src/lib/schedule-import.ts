@@ -10,10 +10,26 @@ export function parseImportedDay(value: unknown): number | null {
   return match ? Number(match[1]) - 1 : null;
 }
 
+const OCR_SPELLED_DAYS: Record<string, number> = {
+  'thứ hai': 1,
+  'thu hai': 1,
+  'thứ ba': 2,
+  'thu ba': 2,
+  'thứ tư': 3,
+  'thu tu': 3,
+  'thứ năm': 4,
+  'thu nam': 4,
+  'thứ sáu': 5,
+  'thu sau': 5,
+  'thứ bảy': 6,
+  'thu bay': 6,
+};
+
 /** OCR must provide a weekday label, never an ambiguous numeric index. */
 export function parseOcrDay(value: unknown): number | null {
   const text = String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (['cn', 'chủ nhật', 'chu nhat'].includes(text)) return 0;
+  if (text in OCR_SPELLED_DAYS) return OCR_SPELLED_DAYS[text];
   const match = text.match(/^(?:thứ|thu|t)\s*([2-7])$/);
   return match ? Number(match[1]) - 1 : null;
 }

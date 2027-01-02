@@ -34,6 +34,7 @@ import {
   cn,
   EXAM_TYPE_LABELS,
   formatDate,
+  formatRoomLabel,
   PRIORITY_COLORS,
   PRIORITY_LABELS,
   SESSION_STATUS_LABELS,
@@ -385,7 +386,7 @@ export function MonthView({
     const tooltipText = [
       eventInfo.event.title,
       props.timeLabel,
-      props.room ? `P.${props.room}` : undefined,
+      formatRoomLabel(props.room),
     ]
       .filter(Boolean)
       .join(' • ');
@@ -598,10 +599,10 @@ export function MonthView({
                               {exam.endTime ? ` – ${normalizeTime(exam.endTime)}` : ''}
                             </span>
                           )}
-                          {exam.room && (
+                          {formatRoomLabel(exam.room, 'long') && (
                             <span className="inline-flex items-center gap-1">
                               <MapPin className="w-3 h-3" />
-                              Phòng {exam.room}
+                              {formatRoomLabel(exam.room, 'long')}
                             </span>
                           )}
                         </div>
@@ -698,7 +699,7 @@ export function MonthView({
                               <span className="inline-flex items-center gap-1">
                                 <MapPin className="w-3 h-3" />
                                 {[
-                                  session.room ? `Phòng ${session.room}` : null,
+                                  formatRoomLabel(session.room, 'long'),
                                   session.location,
                                 ]
                                   .filter(Boolean)

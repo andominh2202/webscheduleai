@@ -5,8 +5,6 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 import { handleApiError } from '@/lib/route-error';
 import {
   isValidDateRange,
-  isValidTimeRange,
-  normalizeTime24,
   parseDateToIso,
 } from '@/lib/date-time-validation';
 import {
@@ -17,9 +15,14 @@ import {
 } from '@/lib/schedule-import';
 import {
   parseExamOcrRows,
+  parseExamTimeRange,
   VIETNAMESE_EXAM_OCR_PROMPT,
 } from '@/lib/exam-ocr';
-import { callOpenRouterVisionOcr, type OcrImagePart } from '@/lib/openrouter-ocr';
+import {
+  callOpenRouterVisionOcr,
+  DEFAULT_OCR_MAX_TOKENS,
+  type OcrImagePart,
+} from '@/lib/openrouter-ocr';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -121,7 +124,7 @@ export async function POST(req: NextRequest) {
       apiKey,
       prompt,
       images: encodedImages,
-      maxTokens: 8000,
+      maxTokens: DEFAULT_OCR_MAX_TOKENS,
       mode,
     });
 
@@ -147,19 +150,27 @@ export async function POST(req: NextRequest) {
     // mode === 'schedule'
     const rawRows = (parsed as Array<Record<string, unknown>>)
       .slice(0, 120)
-      .filter((item) => Boolean(item) && typeof item === 'object')
+      .filter((item) => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
       .map((item) => {
-        const name = String(item.name || '').trim().slice(0, 150);
-        const courseCode = String(item.courseCode || '').trim().slice(0, 80);
-        const dayOfWeek = parseOcrDay(item.dayText) ?? -1;
-        const startDate = parseDateToIso(item.startDate) || '';
-        const endDate = parseDateToIso(item.endDate) || '';
-        const startTime = normalizeTime24(item.startTime) || '';
-        let endTime = normalizeTime24(item.endTime) || '';
-        if (startTime && endTime && !isValidTimeRange(startTime, endTime)) {
-          endTime = '';
+        const name = String(item.name ?? item.tenMon ?? item.tenHocPhan ?? '')
+          .trim()
+          .slice(0, 150);
+        const courseCode = String(item.courseCode ?? item.maMon ?? item.maHocPhan ?? '')
+          .trim()
+          .slice(0, 80);
+        const dayOfWeek = parseOcrDay(item.dayText ?? item.thu ?? item.day) ?? -1;
+        const startDate = parseDateToIso(item.startDate ?? item.tuNgay) || '';
+        let endDate = parseDateToIso(item.endDate ?? item.denNgay) || '';
+        if (startDate && endDate && !isValidDateRange(startDate, endDate)) {
+          // Keep row editable in step "3. Kiểm tra & Sửa" instead of aborting the whole batch
+          endDate = '';
         }
-        const rawCa = Number(item.ca) || 0;
+        const { startTime, endTime } = parseExamTimeRange(
+          item.startTime ?? item.gioBatDau,
+          item.endTime ?? item.gioKetThuc,
+          item.time ?? item.gioHoc
+        );
+        const rawCa = Number(item.ca ?? item.caHoc) || 0;
         const ca = rawCa >= 1 && rawCa <= 5 ? rawCa : detectShiftFromTime(startTime, endTime);
         const startWeekFromDate = getWeekOfYearFromIsoDate(startDate) ?? 0;
         const endWeekFromDate = getWeekOfYearFromIsoDate(endDate) ?? startWeekFromDate;
@@ -171,10 +182,12 @@ export async function POST(req: NextRequest) {
         return {
           name,
           courseCode,
-          credits: Number(item.credits) || 0,
+          credits: Number(item.credits ?? item.soTinChi) || 0,
           dayOfWeek,
           ca,
-          room: String(item.room || '').trim().slice(0, 80),
+          room: String(item.room ?? item.phong ?? item.phongHoc ?? '')
+            .trim()
+            .slice(0, 80),
           startDate,
           endDate,
           firstWeek,
@@ -191,13 +204,6 @@ export async function POST(req: NextRequest) {
     if (rows.length === 0) {
       return NextResponse.json(
         { error: 'Không tìm thấy học phần nào trong ảnh. Hãy thử ảnh rõ hơn hoặc cắt sát vùng bảng.' },
-        { status: 422 }
-      );
-    }
-
-    if (rows.some((row) => row.startDate && row.endDate && !isValidDateRange(row.startDate, row.endDate))) {
-      return NextResponse.json(
-        { error: 'OCR đọc khoảng ngày không hợp lệ (ngày bắt đầu sau ngày kết thúc). Kiểm tra lại định dạng dd/MM/yyyy trong ảnh.' },
         { status: 422 }
       );
     }

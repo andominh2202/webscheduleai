@@ -38,7 +38,7 @@ import {
 import { toast } from '@/components/ui/toast';
 import { VnDateInput, isoToVnDisplay } from '@/components/ui/vn-date-input';
 import { addVnDays, parseVnDate, toVnDateString } from '@/lib/timezone';
-import { cn } from '@/lib/utils';
+import { cn, formatRoomLabel } from '@/lib/utils';
 import type { ListViewCourse } from './list-view';
 
 interface MakeupSessionDialogProps {
@@ -631,7 +631,7 @@ export function MakeupSessionDialog({
                       {liveConflicts.slice(0, 4).map((c) => (
                         <li key={c.id}>
                           <strong>{c.courseName}</strong> — {isoToVnDisplay(c.date)} ({c.startTime}–{c.endTime}
-                          {c.room ? `, P.${c.room}` : ''})
+                          {formatRoomLabel(c.room) ? `, ${formatRoomLabel(c.room)}` : ''})
                         </li>
                       ))}
                       {liveConflicts.length > 4 && (

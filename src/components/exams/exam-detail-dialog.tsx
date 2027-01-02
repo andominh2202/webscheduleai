@@ -12,7 +12,7 @@ import {
   MapPin,
   Trash2,
 } from 'lucide-react';
-import { cn, EXAM_TYPE_LABELS } from '@/lib/utils';
+import { cn, EXAM_TYPE_LABELS, formatRoomLabel } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -144,7 +144,7 @@ export function ExamDetailDialog({
                 <p className="text-xs text-muted-foreground">Phòng thi / Địa điểm</p>
                 <p className="font-medium">
                   {exam.room || exam.location
-                    ? [exam.room ? `Phòng ${exam.room}` : null, exam.location]
+                    ? [formatRoomLabel(exam.room, 'long'), exam.location]
                         .filter(Boolean)
                         .join(' — ')
                     : 'Chưa cập nhật phòng thi'}
