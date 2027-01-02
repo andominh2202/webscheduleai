@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { matchExamCourse } from '@/lib/exam-ocr';
+import { postOcrImageRequest } from '@/lib/ocr-client';
 import type { ExamCourseOption } from '@/components/exams/exam-form-dialog';
 
 type ExamOcrRow = {
@@ -67,9 +68,14 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
   const [recognizing, setRecognizing] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const ocrAbortRef = React.useRef<AbortController | null>(null);
+  const ocrRequestIdRef = React.useRef(0);
 
   React.useEffect(() => {
     if (!open) {
+      ocrAbortRef.current?.abort();
+      ocrAbortRef.current = null;
+      ocrRequestIdRef.current += 1;
       setFile(null);
       setRows([]);
       setOcrError('');
@@ -77,6 +83,13 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
       setSaving(false);
     }
   }, [open]);
+
+  React.useEffect(() => {
+    return () => {
+      ocrAbortRef.current?.abort();
+      ocrAbortRef.current = null;
+    };
+  }, []);
 
   const acceptFile = React.useCallback((candidate?: File) => {
     if (!candidate) return;
@@ -95,34 +108,45 @@ export function ExamImageImportDialog({ open, onOpenChange, courses, onSaved }: 
 
   const recognize = async () => {
     if (!file || recognizing) return;
+    ocrAbortRef.current?.abort();
+    const controller = new AbortController();
+    ocrAbortRef.current = controller;
+    const requestId = ++ocrRequestIdRef.current;
+
     setRecognizing(true);
     setOcrError('');
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await fetch('/api/import/exams/image', {
-        method: 'POST',
-        body: formData,
+      const result = await postOcrImageRequest('/api/import/exams/image', formData, {
+        externalSignal: controller.signal,
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(
-          data.error ||
-            'Hệ thống AI OCR đang bận hoặc tạm gián đoạn. Ảnh đã chọn vẫn được giữ nguyên — hãy nhấn "Thử lại".'
-        );
+
+      if (requestId !== ocrRequestIdRef.current) return;
+
+      if (!result.ok) {
+        if (result.aborted) return;
+        throw new Error(result.error);
       }
-      const recognized = (Array.isArray(data.rows) ? data.rows : []) as Omit<ExamOcrRow, 'courseId'>[];
+
+      const recognized = (Array.isArray(result.data.rows) ? result.data.rows : []) as Omit<ExamOcrRow, 'courseId'>[];
       setRows(recognized.map((row) => ({
         ...row,
         courseId: matchCourse(row, courses),
       })));
       toast.success(`Đã nhận diện ${recognized.length} dòng lịch thi. Hãy kiểm tra trước khi lưu.`);
     } catch (error) {
+      if (requestId !== ocrRequestIdRef.current) return;
       const msg = error instanceof Error ? error.message : 'Nhận diện ảnh thất bại';
       setOcrError(msg);
       toast.error(msg);
     } finally {
-      setRecognizing(false);
+      if (ocrAbortRef.current === controller) {
+        ocrAbortRef.current = null;
+      }
+      if (requestId === ocrRequestIdRef.current) {
+        setRecognizing(false);
+      }
     }
   };
 

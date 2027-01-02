@@ -12,6 +12,7 @@ import {
   getOcrCandidateModels,
   isAllowedFreeOcrModel,
 } from '../src/lib/openrouter-ocr';
+import { parseOcrHttpResponse, postOcrImageRequest } from '../src/lib/ocr-client';
 import { formatExamRoom, formatRoomLabel } from '../src/lib/utils';
 
 let passed = 0;
@@ -68,6 +69,58 @@ test('formatRoomLabel & formatExamRoom avoid doubling P./Phòng prefixes', () =>
   assert.equal(formatRoomLabel('A2.301', 'long'), 'Phòng A2.301');
   assert.equal(formatExamRoom('   '), null);
   assert.equal(formatExamRoom(null), null);
+});
+
+test('parseOcrHttpResponse handles HTTP 429 JSON, 429 HTML, 502 HTML, and 200 non-JSON safely', () => {
+  const rateJson = parseOcrHttpResponse(
+    429,
+    false,
+    JSON.stringify({ error: 'Bạn đã quét OCR quá nhiều lần. Vui lòng thử lại sau ít phút.' }),
+    '890'
+  );
+  assert.equal(rateJson.ok, false);
+  if (!rateJson.ok) {
+    assert.equal(rateJson.status, 429);
+    assert.equal(rateJson.isRateLimited, true);
+    assert.match(rateJson.error, /quá nhiều lần/i);
+  }
+
+  const rateHtml = parseOcrHttpResponse(
+    429,
+    false,
+    '<html><body>Error 1015 Rate Limited</body></html>',
+    '15'
+  );
+  assert.equal(rateHtml.ok, false);
+  if (!rateHtml.ok) {
+    assert.equal(rateHtml.status, 429);
+    assert.equal(rateHtml.isRateLimited, true);
+    assert.match(rateHtml.error, /quá nhanh.*15 giây/i);
+    assert.ok(!rateHtml.error.includes('<html>'));
+  }
+
+  const badGatewayHtml = parseOcrHttpResponse(
+    502,
+    false,
+    '<html><title>502 Bad Gateway</title></html>'
+  );
+  assert.equal(badGatewayHtml.ok, false);
+  if (!badGatewayHtml.ok) {
+    assert.equal(badGatewayHtml.status, 502);
+    assert.ok(!badGatewayHtml.error.includes('502'));
+  }
+
+  const okHtml = parseOcrHttpResponse(200, true, '<!doctype html><html>login</html>');
+  assert.equal(okHtml.ok, false);
+  if (!okHtml.ok) {
+    assert.match(okHtml.error, /không đúng định dạng JSON/i);
+  }
+
+  const okJson = parseOcrHttpResponse(200, true, JSON.stringify({ rows: [{ name: 'Toán' }] }));
+  assert.equal(okJson.ok, true);
+  if (okJson.ok) {
+    assert.ok(Array.isArray(okJson.data.rows));
+  }
 });
 
 test('parseExamTimeRange handles 7h30-9h00, 07:30–09:00, and Ca 2 (09:35 - 12:00)', () => {
@@ -200,4 +253,77 @@ test('matchExamCourse NEVER forces low-confidence match or single-course fallbac
   assert.equal(conflict.matchStatus, 'unmatched');
 });
 
-console.log(`\nPASS ${passed} exam OCR & course matching tests`);
+async function runAsyncClientTests() {
+  const originalFetch = globalThis.fetch;
+  try {
+    // 1. Pre-aborted external signal exits cleanly
+    const abortedCtrl = new AbortController();
+    abortedCtrl.abort();
+    const preAborted = await postOcrImageRequest('/api/import/image', new FormData(), {
+      timeoutMs: 100,
+      externalSignal: abortedCtrl.signal,
+    });
+    assert.equal(preAborted.ok, false);
+    if (!preAborted.ok) assert.equal(preAborted.aborted, true);
+
+    // 2. Hung fetch terminates on client AbortController timeout (never freezes spinner)
+    globalThis.fetch = ((_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      })) as typeof fetch;
+
+    const timedOut = await postOcrImageRequest('/api/import/image', new FormData(), {
+      timeoutMs: 40,
+    });
+    assert.equal(timedOut.ok, false);
+    if (!timedOut.ok) {
+      assert.equal(timedOut.aborted, false);
+      assert.equal(timedOut.status, 504);
+      assert.match(timedOut.error, /Quá thời gian/i);
+    }
+
+    // 3. Network failure returns friendly Vietnamese message
+    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch;
+    const netErr = await postOcrImageRequest('/api/import/image', new FormData(), {
+      timeoutMs: 100,
+    });
+    assert.equal(netErr.ok, false);
+    if (!netErr.ok) {
+      assert.equal(netErr.aborted, false);
+      assert.match(netErr.error, /kết nối mạng/i);
+    }
+
+    // 4. HTTP 429 HTML response never throws JSON.parse SyntaxError
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        new Response('<html>Too Many Requests</html>', {
+          status: 429,
+          headers: { 'Retry-After': '12' },
+        })
+      )) as typeof fetch;
+    const rateLimited = await postOcrImageRequest('/api/import/image', new FormData(), {
+      timeoutMs: 100,
+    });
+    assert.equal(rateLimited.ok, false);
+    if (!rateLimited.ok) {
+      assert.equal(rateLimited.status, 429);
+      assert.equal(rateLimited.isRateLimited, true);
+      assert.match(rateLimited.error, /quá nhanh.*12 giây/i);
+    }
+
+    passed += 1;
+    console.log('  [PASS] postOcrImageRequest handles abort, timeout, network error, and HTTP 429 HTML without hanging');
+    console.log(`\nPASS ${passed} exam OCR & course matching tests`);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+void runAsyncClientTests().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

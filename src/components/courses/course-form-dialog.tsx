@@ -107,6 +107,12 @@ const GRADING_SCHEME_LIST = [GRADING_SCHEMES['4-6'], GRADING_SCHEMES['5-5']] as 
 const PROCESS_PALETTE = ['#3b82f6', '#0ea5e9', '#8b5cf6', '#f59e0b', '#ec4899'];
 const FINAL_COLOR = '#10b981';
 
+function toMinutes(t: string): number {
+  const [h, m] = t.split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
 const scheduleEntrySchema = z
   .object({
     id: z.string().optional(),
@@ -118,14 +124,14 @@ const scheduleEntrySchema = z
         v === '' || v === null || v === undefined || Number.isNaN(Number(v))
           ? undefined
           : Number(v),
-      z.number().int().min(1, 'Tiết phải >= 1').optional()
+      z.number().int('Tiết bắt đầu phải là số nguyên').min(1, 'Tiết phải >= 1').optional()
     ),
     numPeriods: z.preprocess(
       (v) =>
         v === '' || v === null || v === undefined || Number.isNaN(Number(v))
           ? undefined
           : Number(v),
-      z.number().int().min(1, 'Số tiết phải >= 1').optional()
+      z.number().int('Số tiết phải là số nguyên').min(1, 'Số tiết phải >= 1').optional()
     ),
     room: z.string().optional(),
     location: z.string().optional(),
@@ -133,7 +139,7 @@ const scheduleEntrySchema = z
     endDate: z.string().min(1, 'Chọn ngày kết thúc'),
     weekType: z.enum(['all', 'even', 'odd']).default('all'),
   })
-  .refine((data) => data.startTime < data.endTime, {
+  .refine((data) => toMinutes(data.startTime) < toMinutes(data.endTime), {
     message: 'Giờ kết thúc phải sau giờ bắt đầu',
     path: ['endTime'],
   })
@@ -149,11 +155,17 @@ const courseFormSchema = z.object({
   color: z.string().default('#3b82f6'),
   notes: z.string().optional(),
   credits: z.preprocess(
-    (v) =>
-      v === '' || v === null || v === undefined || Number.isNaN(Number(v))
-        ? undefined
-        : Number(v),
-    z.number().int().min(0, 'Số tín chỉ không hợp lệ').optional()
+    (v) => {
+      if (v === '' || v === null || v === undefined) return undefined;
+      const num = Number(v);
+      return Number.isNaN(num) ? v : num;
+    },
+    z
+      .number({ invalid_type_error: 'Số tín chỉ phải là số hợp lệ' })
+      .int('Số tín chỉ phải là số nguyên')
+      .min(0, 'Số tín chỉ phải lớn hơn hoặc bằng 0')
+      .max(30, 'Số tín chỉ tối đa là 30')
+      .optional()
   ),
   semesterId: z.string().min(1, 'Vui lòng chọn học kỳ'),
   hasMajorAssignment: z.boolean().default(false),
@@ -174,12 +186,6 @@ function toDateInputValue(dateStr?: string | null): string {
   const d = new Date(dateStr);
   if (Number.isNaN(d.getTime())) return toVnDateString(new Date());
   return toVnDateString(d);
-}
-
-function toMinutes(t: string): number {
-  const [h, m] = t.split(':').map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
-  return h * 60 + m;
 }
 
 function timeOverlaps(s1: string, e1: string, s2: string, e2: string): boolean {
@@ -258,8 +264,22 @@ export function CourseFormDialog({
 
   const watchedSemesterId = watch('semesterId');
   const watchedColor = watch('color');
+  const watchedCredits = watch('credits');
   const watchedSchedules = useWatch({ control, name: 'schedules' });
   const watchedHasMajor = watch('hasMajorAssignment');
+
+  const liveCreditsError = React.useMemo(() => {
+    const raw = watchedCredits as unknown;
+    if (raw === '' || raw === null || raw === undefined) return null;
+    const num = Number(raw);
+    if (Number.isNaN(num)) return 'Số tín chỉ phải là số hợp lệ';
+    if (!Number.isInteger(num)) return 'Số tín chỉ phải là số nguyên';
+    if (num < 0) return 'Số tín chỉ phải lớn hơn hoặc bằng 0';
+    if (num > 30) return 'Số tín chỉ tối đa là 30';
+    return null;
+  }, [watchedCredits]);
+
+  const creditsErrorMessage = errors.credits?.message || liveCreditsError;
 
   const scheduleSignature = (watchedSchedules || [])
     .map((s) => `${s?.dayOfWeek ?? ''}|${s?.startTime ?? ''}|${s?.endTime ?? ''}|${s?.weekType ?? 'all'}|${s?.startDate ?? ''}|${s?.endDate ?? ''}`)
@@ -782,15 +802,20 @@ export function CourseFormDialog({
               <Input
                 id="course-credits"
                 type="number"
-                min={0}
+                inputMode="numeric"
+                step={1}
                 placeholder="VD: 3"
-                aria-invalid={Boolean(errors.credits)}
-                aria-describedby={errors.credits ? 'course-credits-error' : undefined}
+                aria-invalid={Boolean(creditsErrorMessage)}
+                aria-describedby={creditsErrorMessage ? 'course-credits-error' : undefined}
+                className={cn(
+                  creditsErrorMessage &&
+                    'border-destructive focus-visible:ring-destructive/30'
+                )}
                 {...register('credits')}
               />
-              {errors.credits && (
+              {creditsErrorMessage && (
                 <p id="course-credits-error" role="alert" className="text-xs text-destructive">
-                  {errors.credits.message}
+                  {creditsErrorMessage}
                 </p>
               )}
             </div>
@@ -1021,14 +1046,26 @@ export function CourseFormDialog({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs font-semibold">Thành phần điểm quá trình</span>
                     <Badge
-                      variant={processDiff === 0 ? 'default' : 'secondary'}
-                      className={cn(
-                        'text-[10px] tabular-nums',
+                      role="status"
+                      variant={
                         processDiff === 0
-                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 hover:bg-emerald-500/15'
-                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800 hover:bg-amber-500/15'
+                          ? 'success'
+                          : processDiff < 0
+                            ? 'destructive'
+                            : 'warning'
+                      }
+                      className={cn(
+                        'text-[10px] tabular-nums font-semibold',
+                        processDiff === 0
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/70 dark:border-emerald-700'
+                          : processDiff < 0
+                            ? 'bg-red-100 text-red-800 border-red-400 dark:bg-red-500/25 dark:text-red-200 dark:border-red-500/70'
+                            : 'bg-amber-100 text-amber-900 border-amber-400 dark:bg-amber-500/25 dark:text-amber-200 dark:border-amber-500/70'
                       )}
                     >
+                      {processDiff !== 0 && (
+                        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      )}
                       ĐQT: {processTotal}% / {targetProcessWeight}%
                       {processDiff > 0
                         ? ` (thiếu ${processDiff}%)`
@@ -1259,11 +1296,23 @@ export function CourseFormDialog({
               <div className="space-y-3">
                 {fields.map((fieldItem, index) => {
                   const rowErr = errors.schedules?.[index];
+                  const rowWatch = watchedSchedules?.[index];
+                  const hasReversedTime = Boolean(
+                    rowWatch?.startTime &&
+                      rowWatch?.endTime &&
+                      toMinutes(rowWatch.endTime) <= toMinutes(rowWatch.startTime)
+                  );
+                  const endTimeErrorMsg =
+                    rowErr?.endTime?.message ||
+                    (hasReversedTime ? 'Giờ kết thúc phải sau giờ bắt đầu' : null);
                   const prefix = `sched-${index}`;
                   return (
                     <div
                       key={fieldItem.fieldKey}
-                      className="rounded-xl border bg-muted/25 p-3.5 space-y-3"
+                      className={cn(
+                        'rounded-xl border bg-muted/25 p-3.5 space-y-3',
+                        hasReversedTime && 'border-destructive/50'
+                      )}
                     >
                       <div className="flex items-center justify-between">
                         <Badge variant="outline" className="text-xs font-medium">
@@ -1334,13 +1383,22 @@ export function CourseFormDialog({
                           <Input
                             id={`${prefix}-end`}
                             type="time"
-                            className="h-9 text-xs"
-                            aria-invalid={Boolean(rowErr?.endTime)}
+                            className={cn(
+                              'h-9 text-xs',
+                              endTimeErrorMsg &&
+                                'border-destructive focus-visible:ring-destructive/30'
+                            )}
+                            aria-invalid={Boolean(endTimeErrorMsg)}
+                            aria-describedby={endTimeErrorMsg ? `${prefix}-end-error` : undefined}
                             {...register(`schedules.${index}.endTime`)}
                           />
-                          {rowErr?.endTime && (
-                            <p role="alert" className="text-[11px] text-destructive">
-                              {rowErr.endTime.message}
+                          {endTimeErrorMsg && (
+                            <p
+                              id={`${prefix}-end-error`}
+                              role="alert"
+                              className="text-[11px] font-medium text-destructive"
+                            >
+                              {endTimeErrorMsg}
                             </p>
                           )}
                         </div>

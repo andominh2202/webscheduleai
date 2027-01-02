@@ -82,6 +82,31 @@ export interface GpaMetrics {
 export type ImprovementActionType = 'retake' | 'improve' | null;
 
 /**
+ * Returns true when a user-entered 10-point score is non-empty AND outside [0, 10] (or NaN).
+ * Empty inputs return false because ungraded subjects are allowed.
+ */
+export function isGrade10OutOfRange(
+  score10: string | number | null | undefined
+): boolean {
+  if (score10 === null || score10 === undefined) return false;
+  if (typeof score10 === 'string' && score10.trim() === '') return false;
+  const parsed = typeof score10 === 'number' ? score10 : parseFloat(score10);
+  return Number.isNaN(parsed) || !Number.isFinite(parsed) || parsed < 0 || parsed > 10;
+}
+
+/**
+ * Returns true when a user-entered 4-point summary GPA is non-empty AND outside [0, 4] (or NaN).
+ */
+export function isGpa4OutOfRange(
+  gpa4: string | number | null | undefined
+): boolean {
+  if (gpa4 === null || gpa4 === undefined) return false;
+  if (typeof gpa4 === 'string' && gpa4.trim() === '') return false;
+  const parsed = typeof gpa4 === 'number' ? gpa4 : parseFloat(gpa4);
+  return Number.isNaN(parsed) || !Number.isFinite(parsed) || parsed < 0 || parsed > 4;
+}
+
+/**
  * Convert a 10-point score to its 4-point scale entry using half-up rounding to 1 decimal place
  * (`Math.floor(s * 10 + 0.5) / 10`), matching TinhGPA-master.
  */

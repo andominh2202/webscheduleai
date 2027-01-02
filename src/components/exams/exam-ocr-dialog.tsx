@@ -46,6 +46,7 @@ import {
   matchExamCourse,
   type ExamCourseMatchResult,
 } from '@/lib/exam-ocr';
+import { postOcrImageRequest } from '@/lib/ocr-client';
 import type { ExamCourseOption } from '@/components/exams/exam-form-dialog';
 
 type ExamType = 'quiz' | 'midterm' | 'final' | 'other';
@@ -110,12 +111,39 @@ export function ExamOcrDialog({
   const [isDragging, setIsDragging] = React.useState(false);
   const [rows, setRows] = React.useState<OcrExamRow[]>([]);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const ocrAbortRef = React.useRef<AbortController | null>(null);
+  const ocrRequestIdRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!open && ocrAbortRef.current) {
+      ocrAbortRef.current.abort();
+      ocrAbortRef.current = null;
+      setRecognizing(false);
+    }
+  }, [open]);
+
+  React.useEffect(() => {
+    return () => {
+      ocrAbortRef.current?.abort();
+      ocrAbortRef.current = null;
+    };
+  }, []);
 
   React.useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
+
+  const handleCancelOcr = React.useCallback(() => {
+    if (ocrAbortRef.current) {
+      ocrAbortRef.current.abort();
+      ocrAbortRef.current = null;
+    }
+    ocrRequestIdRef.current += 1;
+    setRecognizing(false);
+    toast.info('Đã hủy lượt quét ảnh lịch thi. Ảnh đã chọn vẫn được giữ nguyên.');
+  }, []);
 
   const clearImage = React.useCallback(() => {
     setSelectedFile(null);
@@ -144,6 +172,13 @@ export function ExamOcrDialog({
         return;
       }
 
+      if (ocrAbortRef.current) {
+        ocrAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      ocrAbortRef.current = controller;
+      const requestId = ++ocrRequestIdRef.current;
+
       setSelectedFile(file);
       const nextUrl = URL.createObjectURL(file);
       setPreviewUrl((prev) => {
@@ -159,16 +194,20 @@ export function ExamOcrDialog({
         const formData = new FormData();
         formData.append('file', file);
         formData.append('mode', 'exam');
-        const res = await fetch('/api/import/image', { method: 'POST', body: formData });
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          throw new Error(
-            data?.error ||
-              'Hệ thống AI OCR đang bận hoặc tạm gián đoạn. Ảnh đã chọn vẫn được giữ nguyên — hãy nhấn "Thử lại".'
-          );
+
+        const result = await postOcrImageRequest('/api/import/image', formData, {
+          externalSignal: controller.signal,
+        });
+
+        if (requestId !== ocrRequestIdRef.current) return;
+
+        if (!result.ok) {
+          if (result.aborted) return;
+          throw new Error(result.error);
         }
 
-        const parsedRows: OcrExamRow[] = (Array.isArray(data?.rows) ? data.rows : []).map(
+        const data = result.data;
+        const parsedRows: OcrExamRow[] = (Array.isArray(data.rows) ? data.rows : []).map(
           (item: Record<string, unknown>) => {
             const courseName = String(item.courseName || '');
             const courseCode = String(item.courseCode || '');
@@ -222,11 +261,17 @@ export function ExamOcrDialog({
           );
         }
       } catch (err) {
+        if (requestId !== ocrRequestIdRef.current) return;
         const msg = err instanceof Error ? err.message : 'Nhận diện lịch thi thất bại';
         setOcrError(msg);
         toast.error(msg);
       } finally {
-        setRecognizing(false);
+        if (ocrAbortRef.current === controller) {
+          ocrAbortRef.current = null;
+        }
+        if (requestId === ocrRequestIdRef.current) {
+          setRecognizing(false);
+        }
       }
     },
     [courses]
@@ -465,9 +510,18 @@ export function ExamOcrDialog({
           </div>
 
           {recognizing && (
-            <div className="flex items-center justify-center gap-2 py-2 text-sm text-primary font-medium">
+            <div className="flex flex-wrap items-center justify-center gap-2 py-2 text-sm text-primary font-medium">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Đang nhận diện bảng lịch thi từ ảnh...
+              <span>Đang nhận diện bảng lịch thi từ ảnh...</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={handleCancelOcr}
+              >
+                Hủy quét
+              </Button>
             </div>
           )}
 

@@ -25,6 +25,8 @@ import {
   canImproveGrade,
   getDegreeClassification,
   getGradeInfo,
+  isGpa4OutOfRange,
+  isGrade10OutOfRange,
   mergeImportedGpaSemesters,
   mergeWebScheduleCourses,
   type GpaSemester,
@@ -729,17 +731,40 @@ export default function GpaPage() {
                           <label className="text-xs font-medium text-muted-foreground">
                             GPA hệ 4 (Để trống nếu chưa học)
                           </label>
-                          <Input
-                            type="number"
-                            min={0}
-                            max={4}
-                            step={0.01}
-                            placeholder="VD: 3.45"
-                            value={sem.summaryGPA}
-                            onChange={(e) =>
-                              handleUpdateSemester(semIndex, 'summaryGPA', e.target.value)
-                            }
-                          />
+                          {(() => {
+                            const summaryGpaInvalid = isGpa4OutOfRange(sem.summaryGPA);
+                            const errId = `summary-gpa-err-${sem.id}`;
+                            return (
+                              <>
+                                <Input
+                                  type="number"
+                                  inputMode="decimal"
+                                  step={0.01}
+                                  placeholder="VD: 3.45"
+                                  title={summaryGpaInvalid ? 'GPA hệ 4 phải từ 0 đến 4' : undefined}
+                                  aria-invalid={summaryGpaInvalid}
+                                  aria-describedby={summaryGpaInvalid ? errId : undefined}
+                                  className={cn(
+                                    summaryGpaInvalid &&
+                                      'border-destructive focus-visible:ring-destructive/30'
+                                  )}
+                                  value={sem.summaryGPA}
+                                  onChange={(e) =>
+                                    handleUpdateSemester(semIndex, 'summaryGPA', e.target.value)
+                                  }
+                                />
+                                {summaryGpaInvalid && (
+                                  <p
+                                    id={errId}
+                                    role="alert"
+                                    className="text-[11px] font-medium text-destructive"
+                                  >
+                                    GPA hệ 4 phải từ 0 đến 4
+                                  </p>
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
                       </div>
                       <CardDescription className="text-xs">
@@ -767,8 +792,12 @@ export default function GpaPage() {
                             <tbody className="divide-y divide-border/50">
                               {sem.subjects.map((sub, subIndex) => {
                                 const info = getGradeInfo(sub.grade10);
+                                const grade10Invalid = isGrade10OutOfRange(sub.grade10);
+                                const grade10ErrId = `grade10-err-${sub.id}`;
                                 const improveAction = canImproveGrade(info);
                                 const impInfo = getGradeInfo(sub.improvedGrade10);
+                                const impInvalid = isGrade10OutOfRange(sub.improvedGrade10);
+                                const impErrId = `imp-grade10-err-${sub.id}`;
                                 const actionLabel =
                                   improveAction === 'retake' ? 'Học lại' : 'Nâng điểm';
 
@@ -809,13 +838,15 @@ export default function GpaPage() {
                                           aria-label="Số tín chỉ"
                                         />
                                       </td>
-                                      <td className="py-2.5 pr-3">
+                                      <td className="py-2.5 pr-3 align-top">
                                         <Input
                                           type="number"
-                                          min={0}
-                                          max={10}
+                                          inputMode="decimal"
                                           step={0.1}
                                           placeholder="0.0 - 10"
+                                          title={grade10Invalid ? 'Điểm phải từ 0 đến 10' : undefined}
+                                          aria-invalid={grade10Invalid}
+                                          aria-describedby={grade10Invalid ? grade10ErrId : undefined}
                                           value={sub.grade10}
                                           onChange={(e) =>
                                             handleUpdateSubject(
@@ -825,9 +856,22 @@ export default function GpaPage() {
                                               e.target.value
                                             )
                                           }
-                                          className="h-9"
+                                          className={cn(
+                                            'h-9',
+                                            grade10Invalid &&
+                                              'border-destructive focus-visible:ring-destructive/30'
+                                          )}
                                           aria-label="Điểm hệ 10"
                                         />
+                                        {grade10Invalid && (
+                                          <p
+                                            id={grade10ErrId}
+                                            role="alert"
+                                            className="mt-1 text-[11px] font-medium leading-tight text-destructive"
+                                          >
+                                            Điểm phải từ 0 đến 10
+                                          </p>
+                                        )}
                                       </td>
                                       <td className="py-2.5 pr-3">
                                         {info ? (
@@ -894,13 +938,15 @@ export default function GpaPage() {
                                         >
                                           Nhập điểm sau khi cải thiện:
                                         </td>
-                                        <td className="py-2 pr-3">
+                                        <td className="py-2 pr-3 align-top">
                                           <Input
                                             type="number"
-                                            min={0}
-                                            max={10}
+                                            inputMode="decimal"
                                             step={0.1}
                                             placeholder="Điểm mới"
+                                            title={impInvalid ? 'Điểm phải từ 0 đến 10' : undefined}
+                                            aria-invalid={impInvalid}
+                                            aria-describedby={impInvalid ? impErrId : undefined}
                                             value={sub.improvedGrade10 ?? ''}
                                             onChange={(e) =>
                                               handleUpdateSubject(
@@ -910,9 +956,22 @@ export default function GpaPage() {
                                                 e.target.value
                                               )
                                             }
-                                            className="h-8 border-amber-500/40"
+                                            className={cn(
+                                              'h-8 border-amber-500/40',
+                                              impInvalid &&
+                                                'border-destructive focus-visible:ring-destructive/30'
+                                            )}
                                             aria-label="Điểm cải thiện hệ 10"
                                           />
+                                          {impInvalid && (
+                                            <p
+                                              id={impErrId}
+                                              role="alert"
+                                              className="mt-1 text-[11px] font-medium leading-tight text-destructive"
+                                            >
+                                              Điểm phải từ 0 đến 10
+                                            </p>
+                                          )}
                                         </td>
                                         <td className="py-2 pr-3">
                                           {impInfo ? (

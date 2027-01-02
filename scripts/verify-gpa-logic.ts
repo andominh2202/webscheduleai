@@ -5,6 +5,8 @@ import {
   canImproveGrade,
   getDegreeClassification,
   getGradeInfo,
+  isGpa4OutOfRange,
+  isGrade10OutOfRange,
   mergeImportedGpaSemesters,
   mergeWebScheduleCourses,
   type GpaSemester,
@@ -83,6 +85,27 @@ runTest('getGradeInfo returns null for empty or out-of-range scores', () => {
   assert.equal(getGradeInfo(-0.1), null);
   assert.equal(getGradeInfo(10.1), null);
   assert.equal(getGradeInfo('abc'), null);
+});
+
+runTest('isGrade10OutOfRange and isGpa4OutOfRange flag out-of-bounds values while allowing empty', () => {
+  assert.equal(isGrade10OutOfRange(''), false);
+  assert.equal(isGrade10OutOfRange('   '), false);
+  assert.equal(isGrade10OutOfRange(null), false);
+  assert.equal(isGrade10OutOfRange(0), false);
+  assert.equal(isGrade10OutOfRange('8.5'), false);
+  assert.equal(isGrade10OutOfRange(10), false);
+  assert.equal(isGrade10OutOfRange(-1), true);
+  assert.equal(isGrade10OutOfRange('-0.1'), true);
+  assert.equal(isGrade10OutOfRange(10.5), true);
+  assert.equal(isGrade10OutOfRange('11'), true);
+  assert.equal(isGrade10OutOfRange('abc'), true);
+
+  assert.equal(isGpa4OutOfRange(''), false);
+  assert.equal(isGpa4OutOfRange(0), false);
+  assert.equal(isGpa4OutOfRange(3.6), false);
+  assert.equal(isGpa4OutOfRange(4), false);
+  assert.equal(isGpa4OutOfRange(-0.1), true);
+  assert.equal(isGpa4OutOfRange(4.1), true);
 });
 
 runTest('canImproveGrade distinguishes retake, improve, and good grades', () => {

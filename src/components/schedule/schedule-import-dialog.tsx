@@ -50,6 +50,7 @@ import {
   parseImportedDay,
   parseImportedTime,
 } from '@/lib/schedule-import';
+import { postOcrImageRequest } from '@/lib/ocr-client';
 
 export interface ClassPeriod {
   start: string;
@@ -218,13 +219,25 @@ export function ScheduleImportDialog({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const selectedImagesRef = useRef<SelectedOcrImage[]>([]);
+  const ocrAbortRef = useRef<AbortController | null>(null);
+  const ocrRequestIdRef = useRef(0);
 
   useEffect(() => {
     selectedImagesRef.current = selectedImages;
   }, [selectedImages]);
 
   useEffect(() => {
+    if (!open && ocrAbortRef.current) {
+      ocrAbortRef.current.abort();
+      ocrAbortRef.current = null;
+      setImageBusy(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
     return () => {
+      ocrAbortRef.current?.abort();
+      ocrAbortRef.current = null;
       for (const img of selectedImagesRef.current) {
         URL.revokeObjectURL(img.previewUrl);
       }
@@ -290,6 +303,16 @@ export function ScheduleImportDialog({
     if (imageInputRef.current) imageInputRef.current.value = '';
   }, []);
 
+  const handleCancelOcr = useCallback(() => {
+    if (ocrAbortRef.current) {
+      ocrAbortRef.current.abort();
+      ocrAbortRef.current = null;
+    }
+    ocrRequestIdRef.current += 1;
+    setImageBusy(false);
+    toast.info('Đã hủy lượt quét OCR. Ảnh đã chọn vẫn được giữ nguyên.');
+  }, []);
+
   const handleImageRecognize = useCallback(
     async (filesToScan?: File[]) => {
       const files = filesToScan ?? selectedImagesRef.current.map((img) => img.file);
@@ -297,6 +320,13 @@ export function ScheduleImportDialog({
         toast.error('Vui lòng chọn hoặc dán ít nhất 1 ảnh thời khóa biểu.');
         return;
       }
+
+      if (ocrAbortRef.current) {
+        ocrAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      ocrAbortRef.current = controller;
+      const requestId = ++ocrRequestIdRef.current;
 
       setImageBusy(true);
       setOcrError('');
@@ -310,16 +340,23 @@ export function ScheduleImportDialog({
           formData.append('files', file);
         }
         formData.append('mode', 'schedule');
-        const res = await fetch('/api/import/image', { method: 'POST', body: formData });
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          throw new Error(
-            data?.error ||
-              'Hệ thống AI OCR đang bận hoặc tạm gián đoạn. Ảnh của bạn vẫn được giữ nguyên — hãy nhấn "Thử lại quét OCR".'
-          );
+
+        const result = await postOcrImageRequest('/api/import/image', formData, {
+          externalSignal: controller.signal,
+        });
+
+        if (requestId !== ocrRequestIdRef.current) return;
+
+        if (!result.ok) {
+          if (result.aborted) return;
+          throw new Error(result.error);
         }
 
-        const nextRows: RecognizedImageRow[] = (data.rows || []).map(
+        const rawRows = Array.isArray(result.data.rows)
+          ? (result.data.rows as RecognizedImageRow[])
+          : [];
+
+        const nextRows: RecognizedImageRow[] = rawRows.map(
           (row: RecognizedImageRow) => {
             const withPeriod = applyPeriod(row, classPeriods);
             const inferredCa =
@@ -393,11 +430,17 @@ export function ScheduleImportDialog({
           );
         }
       } catch (error) {
+        if (requestId !== ocrRequestIdRef.current) return;
         const msg = error instanceof Error ? error.message : 'Nhận diện ảnh thất bại';
         setOcrError(msg);
         toast.error(msg);
       } finally {
-        setImageBusy(false);
+        if (ocrAbortRef.current === controller) {
+          ocrAbortRef.current = null;
+        }
+        if (requestId === ocrRequestIdRef.current) {
+          setImageBusy(false);
+        }
       }
     },
     [classPeriods]
@@ -814,7 +857,11 @@ export function ScheduleImportDialog({
       <DialogContent
         className={cn(
           'max-h-[94vh] overflow-y-auto transition-[max-width] duration-200',
-          imageRows.length > 0 ? 'w-[96vw] max-w-[1440px]' : 'max-w-xl'
+          imageRows.length > 0
+            ? 'w-[96vw] max-w-[1440px]'
+            : importModalTab === 'excel' && spreadsheetPreview.length > 0
+              ? 'w-[95vw] max-w-4xl'
+              : 'max-w-xl'
         )}
       >
         <DialogHeader>
@@ -965,6 +1012,15 @@ export function ScheduleImportDialog({
                             <p className="text-xs font-medium text-primary">
                               Đang phân tích &amp; gộp {selectedImages.length} ảnh bằng AI OCR...
                             </p>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs mt-0.5"
+                              onClick={handleCancelOcr}
+                            >
+                              Hủy quét
+                            </Button>
                           </div>
                         )}
                       </div>
@@ -1079,7 +1135,7 @@ export function ScheduleImportDialog({
               </div>
 
               {/* OCR Error Banner */}
-              {ocrError && (
+              {ocrError && !imageBusy && (
                 <div
                   role="alert"
                   className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
@@ -1654,16 +1710,21 @@ export function ScheduleImportDialog({
                     </div>
                   </div>
 
-                  <div className="max-h-52 overflow-auto rounded border">
-                    <table className="w-full text-left text-[11px] border-collapse">
-                      <thead className="bg-muted/60 sticky top-0 text-muted-foreground">
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Bảng xem trước dữ liệu Excel/CSV"
+                    className="max-h-60 overflow-auto rounded-lg border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <table className="w-full min-w-[680px] text-left text-xs border-collapse">
+                      <thead className="bg-muted/95 backdrop-blur-sm sticky top-0 z-10 text-muted-foreground">
                         <tr>
-                          <th className="px-2 py-1.5 font-semibold">Dòng</th>
-                          <th className="px-2 py-1.5 font-semibold">Môn học</th>
-                          <th className="px-2 py-1.5 font-semibold">Mã HP</th>
-                          <th className="px-2 py-1.5 font-semibold">Thứ</th>
-                          <th className="px-2 py-1.5 font-semibold">Giờ</th>
-                          <th className="px-2 py-1.5 font-semibold">Trạng thái</th>
+                          <th className="w-12 px-2.5 py-2 font-semibold whitespace-nowrap">Dòng</th>
+                          <th className="min-w-[160px] px-2.5 py-2 font-semibold whitespace-nowrap">Môn học</th>
+                          <th className="w-24 px-2.5 py-2 font-semibold whitespace-nowrap">Mã HP</th>
+                          <th className="w-24 px-2.5 py-2 font-semibold whitespace-nowrap">Thứ</th>
+                          <th className="w-28 px-2.5 py-2 font-semibold whitespace-nowrap">Giờ</th>
+                          <th className="min-w-[160px] px-2.5 py-2 font-semibold whitespace-nowrap">Trạng thái</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/70">
@@ -1672,23 +1733,31 @@ export function ScheduleImportDialog({
                             key={row.rowNumber}
                             className={cn(row.error && 'bg-destructive/5')}
                           >
-                            <td className="px-2 py-1.5 tabular-nums text-muted-foreground">
+                            <td className="px-2.5 py-2 tabular-nums text-muted-foreground whitespace-nowrap">
                               {row.rowNumber}
                             </td>
-                            <td className="px-2 py-1.5 font-medium max-w-[160px] truncate">
+                            <td
+                              title={row.name}
+                              className="px-2.5 py-2 font-medium max-w-[220px] truncate"
+                            >
                               {row.name}
                             </td>
-                            <td className="px-2 py-1.5 font-mono">{row.courseCode}</td>
-                            <td className="px-2 py-1.5 whitespace-nowrap">{row.dayLabel}</td>
-                            <td className="px-2 py-1.5 tabular-nums whitespace-nowrap">
+                            <td className="px-2.5 py-2 font-mono whitespace-nowrap">
+                              {row.courseCode}
+                            </td>
+                            <td className="px-2.5 py-2 whitespace-nowrap">{row.dayLabel}</td>
+                            <td className="px-2.5 py-2 tabular-nums whitespace-nowrap">
                               {row.timeLabel}
                             </td>
-                            <td className="px-2 py-1.5">
+                            <td className="px-2.5 py-2 min-w-[160px]">
                               {row.error ? (
-                                <span className="text-destructive font-medium">{row.error}</span>
+                                <span className="inline-flex items-start gap-1 text-destructive font-medium leading-snug">
+                                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                                  <span>{row.error}</span>
+                                </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                                  <CheckCircle2 className="h-3 w-3" />
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                  <CheckCircle2 className="h-3 w-3 shrink-0" />
                                   Hợp lệ
                                 </span>
                               )}
