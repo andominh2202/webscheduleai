@@ -9,8 +9,17 @@ import {
 } from '../src/lib/exam-ocr';
 import {
   DEFAULT_FREE_VISION_MODELS,
+  OCR_RATE_LIMIT_COOLDOWN_MS,
+  OCR_TRANSIENT_COOLDOWN_MS,
+  callOpenRouterVisionOcr,
+  clearOcrCooldowns,
+  getGeminiCandidateModels,
   getOcrCandidateModels,
+  getOcrModelCooldownUntil,
+  getOcrModelKey,
   isAllowedFreeOcrModel,
+  markOcrModelCooldown,
+  selectCandidatesWithCooldown,
 } from '../src/lib/openrouter-ocr';
 import { parseOcrHttpResponse, postOcrImageRequest } from '../src/lib/ocr-client';
 import { formatExamRoom, formatRoomLabel } from '../src/lib/utils';
@@ -38,24 +47,47 @@ test('extractJsonArrayFromLlm strips <think> blocks and ignores trailing bracket
   assert.equal((arr[0] as Record<string, string>).name, 'Mạng máy tính');
 });
 
-test('getOcrCandidateModels includes particle-1:free & openrouter/free and blocks paid models', () => {
-  assert.equal(isAllowedFreeOcrModel('particle-ai/particle-1:free'), true);
+test('getOcrCandidateModels uses exact 5-model default chain (no particle-1), honors OPENROUTER_OCR_MODELS, and blocks paid models', () => {
+  assert.equal(isAllowedFreeOcrModel('google/gemma-4-31b-it:free'), true);
   assert.equal(isAllowedFreeOcrModel('openrouter/free'), true);
   assert.equal(isAllowedFreeOcrModel('openai/gpt-4o'), false);
 
-  const def = getOcrCandidateModels('', '');
+  const def = getOcrCandidateModels('', '', '');
   assert.equal(def.configError, undefined);
-  assert.ok(def.models.includes('particle-ai/particle-1:free'));
-  assert.ok(def.models.includes('openrouter/free'));
+  assert.deepEqual(def.models, [
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3.5-super-vl:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'openrouter/free',
+  ]);
+  assert.equal(def.models.includes('particle-ai/particle-1:free'), false);
   assert.equal(def.models[0], DEFAULT_FREE_VISION_MODELS[0]);
 
-  const routerPrimary = getOcrCandidateModels('openrouter/free', '');
+  const explicitList = getOcrCandidateModels(
+    'openrouter/free',
+    '',
+    'google/gemma-4-26b-a4b-it:free, openrouter/free'
+  );
+  assert.equal(explicitList.configError, undefined);
+  assert.deepEqual(explicitList.models, ['google/gemma-4-26b-a4b-it:free', 'openrouter/free']);
+
+  const explicitPaidRejected = getOcrCandidateModels('', '', 'google/gemma-4-31b-it:free,openai/gpt-4o');
+  assert.ok(explicitPaidRejected.configError);
+  assert.equal(explicitPaidRejected.models.length, 0);
+
+  const routerPrimary = getOcrCandidateModels('openrouter/free', '', '');
   assert.equal(routerPrimary.configError, undefined);
   assert.equal(routerPrimary.models[0], 'openrouter/free');
 
-  const paidRejected = getOcrCandidateModels('openai/gpt-4o-mini', '');
+  const paidRejected = getOcrCandidateModels('openai/gpt-4o-mini', '', '');
   assert.ok(paidRejected.configError);
   assert.equal(paidRejected.models.length, 0);
+
+  assert.deepEqual(getGeminiCandidateModels('models/gemini-2.5-flash, gemma-4-31b-it, ../bad'), [
+    'gemini-2.5-flash',
+    'gemma-4-31b-it',
+  ]);
 });
 
 test('formatRoomLabel & formatExamRoom avoid doubling P./Phòng prefixes', () => {
@@ -317,6 +349,233 @@ async function runAsyncClientTests() {
 
     passed += 1;
     console.log('  [PASS] postOcrImageRequest handles abort, timeout, network error, and HTTP 429 HTML without hanging');
+
+    // 5. 2-tier OCR failover + RAM cooldown tests
+    clearOcrCooldowns();
+    let clockMs = 1_700_000_000_000;
+    const now = () => clockMs;
+    const sampleImages = [
+      { type: 'image_url' as const, image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+    ];
+
+    const calls: string[] = [];
+    const mockFetchTierFailover = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = String(url);
+      if (urlStr.includes('openrouter.ai')) {
+        const body = JSON.parse(String(init?.body || '{}')) as { model: string };
+        calls.push(`openrouter:${body.model}`);
+        if (body.model === 'google/gemma-4-31b-it:free') {
+          return new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
+            status: 429,
+          });
+        }
+        if (body.model === 'google/gemma-4-26b-a4b-it:free') {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: '[{"name":"Toán rời rạc"}]' } }],
+            }),
+            { status: 200 }
+          );
+        }
+      }
+      throw new Error(`Unexpected fetch URL: ${urlStr}`);
+    }) as typeof fetch;
+
+    // Request 1: Model #1 returns 429 -> jumps immediately to Model #2 -> succeeds
+    const res1 = await callOpenRouterVisionOcr({
+      apiKey: 'test-or-key',
+      geminiApiKey: '',
+      prompt: 'test',
+      images: sampleImages,
+      mode: 'schedule',
+      openRouterModels: ['google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'],
+      fetchImpl: mockFetchTierFailover,
+      now,
+    });
+    assert.equal(res1.ok, true);
+    if (res1.ok) {
+      assert.equal(res1.modelUsed, 'openrouter:google/gemma-4-26b-a4b-it:free');
+      assert.equal(res1.parsed.length, 1);
+    }
+    assert.deepEqual(calls, [
+      'openrouter:google/gemma-4-31b-it:free',
+      'openrouter:google/gemma-4-26b-a4b-it:free',
+    ]);
+    // Model #1 must have 10-minute cooldown set
+    assert.equal(
+      getOcrModelCooldownUntil(getOcrModelKey('openrouter', 'google/gemma-4-31b-it:free'), clockMs),
+      clockMs + OCR_RATE_LIMIT_COOLDOWN_MS
+    );
+
+    // Request 2 (10s later): Model #1 is skipped automatically due to cooldown -> hits Model #2 directly
+    calls.length = 0;
+    clockMs += 10_000;
+    const res2 = await callOpenRouterVisionOcr({
+      apiKey: 'test-or-key',
+      geminiApiKey: '',
+      prompt: 'test',
+      images: sampleImages,
+      mode: 'schedule',
+      openRouterModels: ['google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'],
+      fetchImpl: mockFetchTierFailover,
+      now,
+    });
+    assert.equal(res2.ok, true);
+    assert.deepEqual(calls, ['openrouter:google/gemma-4-26b-a4b-it:free']);
+
+    // Request 3: Tier 1 Model #2 fails with 503 (3-min cooldown) -> fails over to Tier 2 Gemini REST API
+    calls.length = 0;
+    let sawGeminiKeyHeader = '';
+    let sawGeminiInlineData = false;
+    const mockFetchTier2 = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = String(url);
+      if (urlStr.includes('openrouter.ai')) {
+        const body = JSON.parse(String(init?.body || '{}')) as { model: string };
+        calls.push(`openrouter:${body.model}`);
+        return new Response(JSON.stringify({ error: { message: 'service unavailable' } }), {
+          status: 503,
+        });
+      }
+      if (urlStr.includes('generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent')) {
+        calls.push('gemini:gemini-2.5-flash');
+        const headers = init?.headers as Record<string, string>;
+        sawGeminiKeyHeader = headers['x-goog-api-key'] || '';
+        const body = JSON.parse(String(init?.body || '{}')) as {
+          contents?: Array<{ parts?: Array<{ inline_data?: { mime_type?: string; data?: string } }> }>;
+        };
+        const part = body.contents?.[0]?.parts?.[1]?.inline_data;
+        sawGeminiInlineData = part?.mime_type === 'image/png' && part?.data === 'iVBORw0KGgo=';
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    { text: 'internal thought', thought: true },
+                    { text: '[{"name":"Lập trình Web"}]' },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${urlStr}`);
+    }) as typeof fetch;
+
+    const res3 = await callOpenRouterVisionOcr({
+      apiKey: 'test-or-key',
+      geminiApiKey: 'test-gemini-key',
+      prompt: 'test',
+      images: sampleImages,
+      mode: 'exam',
+      openRouterModels: ['google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'],
+      geminiModels: ['gemini-2.5-flash'],
+      fetchImpl: mockFetchTier2,
+      now,
+    });
+    assert.equal(res3.ok, true);
+    if (res3.ok) {
+      assert.equal(res3.modelUsed, 'gemini:gemini-2.5-flash');
+      assert.equal((res3.parsed[0] as Record<string, string>).name, 'Lập trình Web');
+    }
+    assert.equal(sawGeminiKeyHeader, 'test-gemini-key');
+    assert.equal(sawGeminiInlineData, true);
+    // Model #1 was still skipped; Model #2 hit 503 -> 3-minute cooldown -> Gemini succeeded
+    assert.deepEqual(calls, [
+      'openrouter:google/gemma-4-26b-a4b-it:free',
+      'gemini:gemini-2.5-flash',
+    ]);
+    assert.equal(
+      getOcrModelCooldownUntil(getOcrModelKey('openrouter', 'google/gemma-4-26b-a4b-it:free'), clockMs),
+      clockMs + OCR_TRANSIENT_COOLDOWN_MS
+    );
+
+    // Request 4: Respect Retry-After header on 429 & test safe fallback when ALL models are in cooldown
+    clearOcrCooldowns();
+    clockMs = 1_700_000_500_000;
+    const retryAfterCalls: string[] = [];
+    const mockAll429 = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = String(url);
+      if (urlStr.includes('openrouter.ai')) {
+        const body = JSON.parse(String(init?.body || '{}')) as { model: string };
+        retryAfterCalls.push(`openrouter:${body.model}`);
+        return new Response(JSON.stringify({ error: { message: 'too many requests' } }), {
+          status: 429,
+          headers: { 'Retry-After': '120' },
+        });
+      }
+      if (urlStr.includes('generativelanguage.googleapis.com')) {
+        retryAfterCalls.push('gemini:gemini-2.5-flash');
+        return new Response(JSON.stringify({ error: { message: 'quota exceeded' } }), {
+          status: 429,
+        });
+      }
+      throw new Error(`Unexpected URL: ${urlStr}`);
+    }) as typeof fetch;
+
+    const res4 = await callOpenRouterVisionOcr({
+      apiKey: 'test-or-key',
+      geminiApiKey: 'test-gemini-key',
+      prompt: 'test',
+      images: sampleImages,
+      mode: 'schedule',
+      openRouterModels: ['google/gemma-4-31b-it:free'],
+      geminiModels: ['gemini-2.5-flash'],
+      fetchImpl: mockAll429,
+      now,
+    });
+    assert.equal(res4.ok, false);
+    if (!res4.ok) {
+      assert.equal(res4.status, 429);
+    }
+    assert.deepEqual(retryAfterCalls, [
+      'openrouter:google/gemma-4-31b-it:free',
+      'gemini:gemini-2.5-flash',
+    ]);
+    // OpenRouter model respected Retry-After: 120s (< Gemini's 10m default)
+    assert.equal(
+      getOcrModelCooldownUntil('openrouter:google/gemma-4-31b-it:free', clockMs),
+      clockMs + 120_000
+    );
+    assert.equal(
+      getOcrModelCooldownUntil('gemini:gemini-2.5-flash', clockMs),
+      clockMs + OCR_RATE_LIMIT_COOLDOWN_MS
+    );
+
+    // Both models are now in cooldown; fallback must select earliest-expiring one (openrouter:gemma-4-31b)
+    const fallbackSelection = selectCandidatesWithCooldown(
+      [
+        { provider: 'openrouter', model: 'google/gemma-4-31b-it:free', key: 'openrouter:google/gemma-4-31b-it:free' },
+        { provider: 'gemini', model: 'gemini-2.5-flash', key: 'gemini:gemini-2.5-flash' },
+      ],
+      clockMs + 10_000
+    );
+    assert.equal(fallbackSelection.allCooledDownFallback, true);
+    assert.deepEqual(
+      fallbackSelection.active.map((c) => c.key),
+      ['openrouter:google/gemma-4-31b-it:free']
+    );
+
+    // Also verify manually marked transient cooldown expires sooner than 10-min cooldown
+    clearOcrCooldowns();
+    markOcrModelCooldown('openrouter:m1', OCR_RATE_LIMIT_COOLDOWN_MS, clockMs);
+    markOcrModelCooldown('gemini:m2', OCR_TRANSIENT_COOLDOWN_MS, clockMs);
+    const earliestPick = selectCandidatesWithCooldown(
+      [
+        { provider: 'openrouter', model: 'm1', key: 'openrouter:m1' },
+        { provider: 'gemini', model: 'm2', key: 'gemini:m2' },
+      ],
+      clockMs + 1_000
+    );
+    assert.equal(earliestPick.allCooledDownFallback, true);
+    assert.equal(earliestPick.active[0]?.key, 'gemini:m2');
+
+    clearOcrCooldowns();
+    passed += 1;
+    console.log('  [PASS] 2-tier OCR failover (OpenRouter -> Gemini REST) & RAM cooldown work as specified');
     console.log(`\nPASS ${passed} exam OCR & course matching tests`);
   } finally {
     globalThis.fetch = originalFetch;

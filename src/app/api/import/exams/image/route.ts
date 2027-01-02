@@ -23,8 +23,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-    if (!apiKey) {
+    const openRouterApiKey = process.env.OPENROUTER_API_KEY?.trim() || '';
+    const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    if (!openRouterApiKey && !geminiApiKey) {
       return NextResponse.json(
         {
           error:
@@ -53,7 +54,8 @@ export async function POST(req: NextRequest) {
     }
 
     const ocrResult = await callOpenRouterVisionOcr({
-      apiKey,
+      apiKey: openRouterApiKey,
+      geminiApiKey,
       prompt: VIETNAMESE_EXAM_OCR_PROMPT,
       images: [
         {

@@ -59,8 +59,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-    if (!apiKey) {
+    const openRouterApiKey = process.env.OPENROUTER_API_KEY?.trim() || '';
+    const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    if (!openRouterApiKey && !geminiApiKey) {
       return NextResponse.json(
         {
           error:
@@ -123,7 +124,8 @@ export async function POST(req: NextRequest) {
     const prompt = (mode === 'exam' ? EXAM_PROMPT : SCHEDULE_PROMPT) + multiImageInstruction;
 
     const ocrResult = await callOpenRouterVisionOcr({
-      apiKey,
+      apiKey: openRouterApiKey,
+      geminiApiKey,
       prompt,
       images: encodedImages,
       maxTokens: DEFAULT_OCR_MAX_TOKENS,
